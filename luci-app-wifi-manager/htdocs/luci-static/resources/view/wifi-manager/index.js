@@ -58,7 +58,10 @@ const STYLE = [
 	'.wm-page .wm-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}',
 	'.wm-page .wm-stat{border:1px solid rgba(127,127,127,.22);border-radius:8px;padding:12px 14px}',
 	'.wm-page .wm-stat b{font-size:22px;display:block}',
-	'.wm-page .wm-task{border:1px solid #f59e0b;background:rgba(245,158,11,.13);border-radius:8px;padding:14px;margin-bottom:16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}',
+	'.wm-page .wm-task{border:1px solid #f59e0b;background:rgba(245,158,11,.13);border-radius:10px;padding:16px;margin-bottom:18px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}',
+	'.wm-page .wm-task-title{font-weight:700;font-size:15px}',
+	'.wm-page .wm-task-desc{font-size:13px;line-height:1.55;margin-top:3px}',
+	'.wm-page .wm-countdown{font-variant-numeric:tabular-nums;font-weight:700;font-size:16px}',
 	'.wm-page .wm-actions{display:flex;gap:6px;flex-wrap:wrap}',
 	'.wm-page .wm-table-wrap{overflow-x:auto}',
 	'.wm-page table.wm-table{width:100%;border-collapse:collapse}',
@@ -66,12 +69,21 @@ const STYLE = [
 	'.wm-page table.wm-table th{font-size:12px;opacity:.7;text-transform:uppercase}',
 	'.wm-page .wm-sub{font-size:12px;opacity:.6;margin-top:2px}',
 	'.wm-page .wm-note{font-size:12px;opacity:.68;margin-top:10px}',
-	'.wm-page .wm-form .cbi-value{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:start;margin-bottom:10px}',
-	'.wm-page .wm-form .cbi-value-title{font-weight:600;padding-top:6px}',
-	'.wm-page .wm-form input[type=text],.wm-page .wm-form input[type=password],.wm-page .wm-form select{width:100%;box-sizing:border-box}',
-	'.wm-page .wm-dialog-error{margin:8px 0;display:none}',
-	'.wm-page .wm-dialog-error.show{display:block}',
-	'@media(max-width:720px){.wm-page .wm-summary{grid-template-columns:1fr}.wm-page .wm-form .cbi-value{grid-template-columns:1fr;gap:4px}}'
+	'.wm-modal{font-size:14px;line-height:1.5}',
+	'.wm-modal .wm-modal-intro{margin:0 0 18px;padding:11px 13px;border-radius:8px;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.18);font-size:13px;line-height:1.55}',
+	'.wm-modal .wm-field{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 20px;align-items:start;margin:0 0 15px}',
+	'.wm-modal .wm-field-label{font-weight:600;padding-top:9px;line-height:1.35}',
+	'.wm-modal .wm-field-control{min-width:0}',
+	'.wm-modal input[type=text],.wm-modal input[type=password],.wm-modal select{width:100%;box-sizing:border-box;min-height:38px;margin:0;padding:8px 10px;border:1px solid rgba(100,116,139,.38);border-radius:6px;background:var(--background-color-high,#fff);color:inherit;font:inherit;line-height:1.4;box-shadow:none}',
+	'.wm-modal input[type=text]:focus,.wm-modal input[type=password]:focus,.wm-modal select:focus{outline:2px solid rgba(59,130,246,.22);border-color:#3b82f6}',
+	'.wm-modal .wm-field-help{margin-top:5px;font-size:12px;line-height:1.45;opacity:.68}',
+	'.wm-modal .wm-check-group{display:flex;flex-wrap:wrap;gap:10px 24px;padding-top:7px}',
+	'.wm-modal .wm-check{display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:500;color:inherit;cursor:pointer}',
+	'.wm-modal .wm-check input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none;accent-color:#2563eb}',
+	'.wm-modal .wm-info-strip{margin:2px 0 0;padding:9px 11px;border-radius:6px;background:rgba(127,127,127,.08);font-size:12px;line-height:1.5;opacity:.82}',
+	'.wm-modal .wm-dialog-error{margin:14px 0 0;padding:10px 12px;border:1px solid #fecaca;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.5}',
+	'.wm-modal .wm-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid rgba(100,116,139,.18)}',
+	'@media(max-width:720px){.wm-page .wm-summary{grid-template-columns:1fr}.wm-modal .wm-field{grid-template-columns:1fr;gap:5px}.wm-modal .wm-field-label{padding-top:0}.wm-modal .wm-modal-actions{flex-direction:column-reverse}.wm-modal .wm-modal-actions .btn{width:100%;min-height:38px}}'
 ].join('\n');
 
 const ENCRYPTIONS = [
@@ -140,13 +152,23 @@ function bandLabel(band) {
 }
 
 function field(title, input, help) {
-	return E('div', { class: 'cbi-value' }, [
-		E('label', { class: 'cbi-value-title' }, title),
-		E('div', { class: 'cbi-value-field' }, [
+	return E('div', { class: 'wm-field' }, [
+		E('label', { class: 'wm-field-label' }, title),
+		E('div', { class: 'wm-field-control' }, [
 			input,
-			help ? E('div', { class: 'cbi-value-description' }, help) : null
+			help ? E('div', { class: 'wm-field-help' }, help) : null
 		])
 	]);
+}
+
+function showDialogError(node, message) {
+	node.textContent = message || '操作失败，请检查输入';
+	node.style.display = 'block';
+}
+
+function hideDialogError(node) {
+	node.textContent = '';
+	node.style.display = 'none';
 }
 
 return view.extend({
@@ -265,9 +287,9 @@ return view.extend({
 		const pending = task.phase === 'pending_confirm';
 		return E('div', { class: 'wm-task' }, [
 			E('div', {}, [
-				E('strong', {}, pending ? '配置等待确认' : (task.phase === 'conflict' ? '配置冲突，自动恢复已停止' : '配置恢复异常')),
-				E('div', { class: 'wm-muted' }, pending
-					? [ '新配置已应用，请在 ', E('span', { class: 'wm-countdown' }, String(remain)), ' 秒内确认，否则自动回滚。' ]
+				E('strong', { class: 'wm-task-title' }, pending ? '新配置已生效，请确认保留' : (task.phase === 'conflict' ? '配置冲突，自动恢复已停止' : '配置恢复异常')),
+				E('div', { class: 'wm-task-desc' }, pending
+					? [ '剩余 ', E('span', { class: 'wm-countdown' }, String(remain)), ' 秒。确认后保留本次修改；不操作或点击“立即回滚”将恢复修改前的配置。' ]
 					: (task.error || '请检查无线配置。'))
 			]),
 			pending ? E('div', { class: 'wm-actions' }, [
@@ -392,9 +414,7 @@ return view.extend({
 			return false;
 		}
 		this.error = '';
-		this.notice = res.status === 'pending_confirm'
-			? '配置已应用，请在倒计时内确认保留；否则会自动回滚。'
-			: (successText || '操作成功。');
+		this.notice = res.status === 'pending_confirm' ? '' : (successText || '操作成功。');
 		await this.refresh();
 		return true;
 	},
@@ -444,27 +464,30 @@ return view.extend({
 			modeSel.replaceChildren(...allowed.map(m => optionEl(m, m, m === modeSel.value)));
 		});
 		const disabledCb = E('input', { type: 'checkbox', checked: checkedAttr(!!r.disabled) });
-		const errorNode = E('div', { class: 'alert-message error wm-dialog-error' });
+		const errorNode = E('div', { class: 'wm-dialog-error', style: 'display:none' });
 
-		const body = E('div', { class: 'wm-form' }, [
-			E('p', { class: 'wm-muted' }, `修改 ${r.name} 会短暂重载无线服务。驱动不支持的组合会被拒绝或自动回滚。`),
+		const body = E('div', { class: 'wm-form wm-modal' }, [
+			E('div', { class: 'wm-modal-intro' }, [
+				E('div', {}, `修改 ${r.name} 会重新加载无线服务，关联客户端可能短暂断开。`),
+				E('div', {}, '应用后需要在倒计时内确认保留，否则自动回滚。')
+			]),
 			field('信道', channelSel, '仅列出驱动报告为非受限的信道。'),
 			field('带宽 / 调制模式', modeSel, '可选值来自当前 iwinfo 能力。'),
-			field('启停', E('label', {}, [ disabledCb, ' 禁用此 Radio' ])),
-			E('div', { class: 'wm-note' }, `当前驱动信息：${caps.ok ? `${caps.info?.hardware?.name || '未知硬件'}，功率 ${caps.info?.txpower ?? '—'} dBm，地区码 ${caps.info?.country || '—'}` : (caps.error || '不可用')}`),
+			field('启停', E('label', { class: 'wm-check' }, [ disabledCb, '禁用此 Radio' ])),
+			E('div', { class: 'wm-info-strip' }, `当前驱动信息：${caps.ok ? `${caps.info?.hardware?.name || '未知硬件'}，功率 ${caps.info?.txpower ?? '—'} dBm，地区码 ${caps.info?.country || '—'}` : (caps.error || '不可用')}`),
 			errorNode,
-			E('div', { class: 'right' }, [
-				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'), ' ',
+			E('div', { class: 'wm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
 				E('button', {
 					class: 'btn cbi-button-action important',
 					click: async () => {
+						hideDialogError(errorNode);
 						this.startBusy('应用 Radio 配置');
 						try {
 							let res = await callSetRadio(r.name, this.data.status.revision, Number(channelSel.value), modeSel.value, !!disabledCb.checked);
 							if (!res.ok) {
 								this.stopBusy();
-								errorNode.textContent = res.error || '操作失败';
-								errorNode.classList.add('show');
+								showDialogError(errorNode, res.error);
 								ui.showModal('修改 Radio 配置', body);
 								return;
 							}
@@ -508,42 +531,43 @@ return view.extend({
 		keyField.style.display = encSel.value === 'none' ? 'none' : '';
 		const hiddenCb = E('input', { type: 'checkbox', checked: checkedAttr(!!existing?.hidden) });
 		const disabledCb = E('input', { type: 'checkbox', checked: checkedAttr(!!existing?.disabled) });
-		const errorNode = E('div', { class: 'alert-message error wm-dialog-error' });
+		const errorNode = E('div', { class: 'wm-dialog-error', style: 'display:none' });
 
-		const body = E('div', { class: 'wm-form' }, [
-			E('p', { class: 'wm-muted' }, isEdit ? '留空密码表示保持原密码不变。' : '新接口只允许关联已有且判定可用的 Network。'),
+		const body = E('div', { class: 'wm-form wm-modal' }, [
+			E('div', { class: 'wm-modal-intro' }, [
+				E('div', {}, isEdit ? '留空密码表示保持原密码不变。' : '新接口只允许关联已有且判定可用的 Network。'),
+				E('div', {}, '应用后需要在倒计时内确认保留，否则自动回滚。')
+			]),
 			field('所属 Radio', deviceSel),
 			field('Wi-Fi 名称（SSID）', ssidInput, '1–32 字节，支持中文。'),
 			field('关联 Network', networkSel, '仅列出 allow 的 Network。'),
 			field('加密方式', encSel),
 			keyField,
-			field('选项', E('div', {}, [
-				E('label', { style: 'margin-right:16px' }, [ hiddenCb, ' 隐藏 SSID' ]),
-				E('label', {}, [ disabledCb, ' 暂不启用' ])
+			field('选项', E('div', { class: 'wm-check-group' }, [
+				E('label', { class: 'wm-check' }, [ hiddenCb, '隐藏 SSID' ]),
+				E('label', { class: 'wm-check' }, [ disabledCb, '暂不启用' ])
 			])),
 			errorNode,
-			E('div', { class: 'right' }, [
-				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'), ' ',
+			E('div', { class: 'wm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
 				E('button', {
 					class: 'btn cbi-button-action important',
 					click: async () => {
+						hideDialogError(errorNode);
 						const encrypted = encSel.value !== 'none';
 						const sErr = ssidError(ssidInput.value);
 						if (sErr) {
-							errorNode.textContent = sErr;
-							errorNode.classList.add('show');
+							showDialogError(errorNode, sErr);
 							return;
 						}
 						if (encrypted && !isEdit && !keyInput.value) {
-							errorNode.textContent = '请设置 Wi-Fi 密码';
-							errorNode.classList.add('show');
+							showDialogError(errorNode, '请设置 Wi-Fi 密码');
 							return;
 						}
 						if (encrypted && keyInput.value) {
 							const kErr = keyError(keyInput.value);
 							if (kErr) {
-								errorNode.textContent = kErr;
-								errorNode.classList.add('show');
+								showDialogError(errorNode, kErr);
 								return;
 							}
 						}
@@ -558,8 +582,7 @@ return view.extend({
 							}
 							if (!res.ok) {
 								this.stopBusy();
-								errorNode.textContent = res.error || '操作失败';
-								errorNode.classList.add('show');
+								showDialogError(errorNode, res.error);
 								ui.showModal(isEdit ? '编辑 Wi-Fi 接口' : '新建 Wi-Fi 接口', body);
 								return;
 							}
