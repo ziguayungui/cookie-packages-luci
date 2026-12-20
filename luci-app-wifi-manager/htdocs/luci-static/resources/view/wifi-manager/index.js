@@ -14,7 +14,7 @@ const callCapabilities = rpc.declare({
 });
 const callSetRadio = rpc.declare({
 	object: 'wifi.manager', method: 'set_radio',
-	params: ['name', 'base_revision', 'channel', 'htmode', 'disabled']
+	params: ['name', 'base_revision', 'channel', 'mode', 'width', 'disabled']
 });
 const callCreateInterface = rpc.declare({
 	object: 'wifi.manager', method: 'create_interface',
@@ -80,6 +80,7 @@ const STYLE = [
 	'.wm-modal .wm-check-group{display:flex;flex-wrap:wrap;gap:10px 24px;padding-top:7px}',
 	'.wm-modal .wm-check{display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:500;color:inherit;cursor:pointer}',
 	'.wm-modal .wm-check input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none;accent-color:#2563eb}',
+	'.wm-modal .wm-static{padding-top:8px;font-weight:600}',
 	'.wm-modal .wm-info-strip{margin:2px 0 0;padding:9px 11px;border-radius:6px;background:rgba(127,127,127,.08);font-size:12px;line-height:1.5;opacity:.82}',
 	'.wm-modal .wm-dialog-error{margin:14px 0 0;padding:10px 12px;border:1px solid #fecaca;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.5}',
 	'.wm-modal .wm-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid rgba(100,116,139,.18)}',
@@ -124,20 +125,21 @@ function keyError(value) {
 	return '';
 }
 
-function modeWidth(mode) {
-	if (mode.includes('160')) return 160;
-	if (mode.includes('80')) return 80;
-	if (mode.includes('40')) return 40;
-	return 20;
-}
-
-function channelSupportsMode(ch, mode) {
+function channelSupportsWidth(ch, width) {
 	const flags = ch?.flags || [];
-	const width = modeWidth(mode);
 	if (width === 40) return !(flags.includes('no_ht40+') && flags.includes('no_ht40-'));
 	if (width === 80) return !flags.includes('no_80mhz');
 	if (width === 160) return !flags.includes('no_160mhz');
 	return true;
+}
+
+function channelDisplay(value) {
+	return value == null || value === '' || value === 'auto' ? '自动' : String(value);
+}
+
+function modeLabelFor(radio, caps) {
+	const found = (caps?.modes || []).find(m => m.id === radio.mode);
+	return found?.label || radio.mode || radio.htmode || '未配置';
 }
 
 function radioLabel(data, name) {
@@ -310,22 +312,23 @@ return view.extend({
 		const caps = (this.data.caps || {})[r.name] || {};
 		const info = caps.info || {};
 		const up = runtime.up === true && runtime.pending !== true;
+		const actualChannel = caps.ok && info.channel != null ? info.channel : runtime.channel;
 		return E('div', { class: 'wm-card' }, [
 			E('div', { class: 'wm-card-head' }, [
 				E('div', {}, [
 					E('div', { class: 'wm-title' }, r.name),
-					E('div', { class: 'wm-muted' }, `${bandLabel(r.band)} · ${r.channel || '自动'} 信道 · ${r.htmode || '未配置'}`)
+					E('div', { class: 'wm-muted' }, `${bandLabel(r.band)} · ${channelDisplay(r.channel)} 信道 · ${modeLabelFor(r, caps)} · ${r.width ?? 20} MHz`)
 				]),
 				E('span', { class: 'wm-badge ' + (r.disabled ? 'off' : up ? 'ok' : 'err') }, r.disabled ? '已禁用' : up ? '运行中' : '未运行')
 			]),
 			E('div', { class: 'wm-grid2' }, [
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '硬件'), E('div', { class: 'v' }, info.hardware?.name || '未知') ]),
-				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '配置 / 运行'), E('div', { class: 'v' }, `${r.channel || '自动'} / ${runtime.channel || '—'} · ${r.htmode || '—'} / ${runtime.htmode || '—'}`) ]),
+				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '信道（配置 / 实际）'), E('div', { class: 'v' }, `${channelDisplay(r.channel)} / ${actualChannel ?? '—'}`) ]),
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '接口数量'), E('div', { class: 'v' }, String((r.interfaces || []).length)) ]),
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '功率 / 地区码（只读）'), E('div', { class: 'v' }, `${info.txpower ?? '—'} dBm / ${info.country || '—'}`) ])
 			]),
 			E('div', { class: 'wm-muted' }, caps.ok
-				? `可选带宽：${(caps.htmodes || []).join(' / ') || '未知'}；可用信道 ${((caps.channels || []).filter(c => !c.restricted)).length} 个。`
+				? `可选模式：${(caps.modes || []).map(m => m.label).join(' / ') || '未知'}；可手动选择 ${((caps.channels || []).filter(c => !c.restricted && !c.dfs)).length} 个信道。`
 				: `驱动能力不可用：${caps.error || '未读取'}`),
 			E('div', { class: 'wm-actions', style: 'margin-top:10px' }, [
 				E('button', {
@@ -447,22 +450,66 @@ return view.extend({
 
 	openRadioDialog: function(r) {
 		const caps = (this.data.caps || {})[r.name] || {};
-		const channels = (caps.channels || []).filter(c => !c.restricted && !c.dfs).map(c => String(c.channel));
-		if (r.channel && !channels.includes(String(r.channel))) channels.unshift(String(r.channel));
-		const curCh = (caps.channels || []).find(c => String(c.channel) === String(r.channel));
-		const htmodeList = (caps.htmodes || []).filter(m => !curCh || channelSupportsMode(curCh, m));
-		if (r.htmode && !htmodeList.includes(r.htmode)) htmodeList.unshift(r.htmode);
+		const band = r.band || caps.band || null;
+		let modes = Array.isArray(caps.modes) ? caps.modes.slice() : [];
 
-		const channelSel = E('select', { class: 'cbi-input-select' }, channels.map(ch =>
-			optionEl(ch, `${ch} 信道${(caps.channels || []).find(c => String(c.channel) === ch)?.dfs ? '（DFS）' : ''}`, ch === String(r.channel))));
-		const modeSel = E('select', { class: 'cbi-input-select' }, htmodeList.map(m =>
-			optionEl(m, m, m === r.htmode)));
-		channelSel.addEventListener('change', () => {
-			const ch = (caps.channels || []).find(c => String(c.channel) === String(channelSel.value));
-			const allowed = (caps.htmodes || []).filter(m => !ch || channelSupportsMode(ch, m));
-			if (!allowed.includes(modeSel.value)) allowed.unshift(modeSel.value);
-			modeSel.replaceChildren(...allowed.map(m => optionEl(m, m, m === modeSel.value)));
-		});
+		if (!modes.length)
+			modes = [ { id: r.mode || 'legacy', label: r.mode || r.htmode || '当前配置', widths: [ r.width || 20 ] } ];
+
+		const currentMode = modes.some(m => m.id === r.mode) ? r.mode : modes[0].id;
+		const currentWidth = r.width || 20;
+		const currentChannel = r.channel == null || r.channel === '' || r.channel === 'auto' ? 'auto' : String(r.channel);
+		const channelList = [ { value: 'auto', label: '自动（由系统选择）' } ];
+
+		for (const c of (caps.channels || [])) {
+			if (c.restricted || c.dfs)
+				continue;
+
+			channelList.push({ value: String(c.channel), label: `${c.channel}（${c.mhz} MHz）` });
+		}
+
+		if (currentChannel !== 'auto' && !channelList.some(o => o.value === currentChannel)) {
+			const cc = (caps.channels || []).find(c => String(c.channel) === currentChannel);
+			channelList.push({ value: currentChannel, label: `${currentChannel}${cc?.dfs ? '（DFS）' : ''}（当前）` });
+		}
+
+		const channelSel = E('select', { class: 'cbi-input-select' }, channelList.map(o =>
+			optionEl(o.value, o.label, o.value === currentChannel)));
+		const modeSel = E('select', { class: 'cbi-input-select' }, modes.map(m =>
+			optionEl(m.id, m.label, m.id === currentMode)));
+		const widthSel = E('select', { class: 'cbi-input-select' });
+
+		function selectedMode() {
+			return modes.find(m => m.id === modeSel.value) || modes[0];
+		}
+
+		function selectedChannel() {
+			if (channelSel.value === 'auto')
+				return null;
+
+			return (caps.channels || []).find(c => String(c.channel) === channelSel.value) || null;
+		}
+
+		function refreshWidths(keep) {
+			const mode = selectedMode();
+			const ch = selectedChannel();
+			let allowed = (mode.widths || []).filter(w => !ch || channelSupportsWidth(ch, w));
+
+			if (!allowed.length)
+				allowed = [ 20 ];
+
+			const target = keep || widthSel.value;
+			widthSel.replaceChildren(...allowed.map(w =>
+				optionEl(String(w), `${w} MHz`, String(w) === String(target))));
+
+			if (!allowed.map(String).includes(widthSel.value))
+				widthSel.value = String(allowed[0]);
+		}
+
+		refreshWidths(currentWidth);
+		channelSel.addEventListener('change', () => refreshWidths(widthSel.value));
+		modeSel.addEventListener('change', () => refreshWidths(widthSel.value));
+
 		const disabledCb = E('input', { type: 'checkbox', checked: checkedAttr(!!r.disabled) });
 		const errorNode = E('div', { class: 'wm-dialog-error', style: 'display:none' });
 
@@ -471,8 +518,10 @@ return view.extend({
 				E('div', {}, `修改 ${r.name} 会重新加载无线服务，关联客户端可能短暂断开。`),
 				E('div', {}, '应用后需要在倒计时内确认保留，否则自动回滚。')
 			]),
-			field('信道', channelSel, '仅列出驱动报告为非受限的信道。'),
-			field('带宽 / 调制模式', modeSel, '可选值来自当前 iwinfo 能力。'),
+			field('工作频率', E('div', { class: 'wm-static' }, bandLabel(band) + '（当前 Radio 硬件固定）')),
+			field('无线模式', modeSel, '选择该频段支持的 Wi-Fi 协议代际，显示标签包含向下兼容模式。'),
+			field('信道', channelSel, '自动由系统选择可用信道；手动列表不包含受限或 DFS 信道。'),
+			field('通信宽度', widthSel, '选项随无线模式和信道能力变化。160 MHz 可能使用 DFS 频率。'),
 			field('启停', E('label', { class: 'wm-check' }, [ disabledCb, '禁用此 Radio' ])),
 			E('div', { class: 'wm-info-strip' }, `当前驱动信息：${caps.ok ? `${caps.info?.hardware?.name || '未知硬件'}，功率 ${caps.info?.txpower ?? '—'} dBm，地区码 ${caps.info?.country || '—'}` : (caps.error || '不可用')}`),
 			errorNode,
@@ -484,7 +533,8 @@ return view.extend({
 						hideDialogError(errorNode);
 						this.startBusy('应用 Radio 配置');
 						try {
-							let res = await callSetRadio(r.name, this.data.status.revision, Number(channelSel.value), modeSel.value, !!disabledCb.checked);
+							let channelValue = channelSel.value === 'auto' ? 0 : Number(channelSel.value);
+							let res = await callSetRadio(r.name, this.data.status.revision, channelValue, modeSel.value, Number(widthSel.value), !!disabledCb.checked);
 							if (!res.ok) {
 								this.stopBusy();
 								showDialogError(errorNode, res.error);
