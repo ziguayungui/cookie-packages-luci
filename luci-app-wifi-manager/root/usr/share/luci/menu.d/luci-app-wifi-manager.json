@@ -1,0 +1,13 @@
+{
+	"admin/network/wifi-manager": {
+		"title": "Wi-Fi Manager",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "wifi-manager/index"
+		},
+		"depends": {
+			"acl": [ "luci-app-wifi-manager" ]
+		}
+	}
+}

@@ -1,0 +1,10 @@
+{
+	"luci-app-wifi-manager": {
+		"description": "Wi-Fi Manager entry page",
+		"read": {
+			"ubus": {
+				"wifi.manager": [ "status" ]
+			}
+		}
+	}
+}
