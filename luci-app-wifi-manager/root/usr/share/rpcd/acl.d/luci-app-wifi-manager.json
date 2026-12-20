@@ -1,9 +1,28 @@
 {
 	"luci-app-wifi-manager": {
-		"description": "Wi-Fi Manager entry page",
+		"description": "Wi-Fi Manager inside LuCI",
 		"read": {
 			"ubus": {
-				"wifi.manager": [ "status" ]
+				"wifi.manager": [
+					"capabilities",
+					"radios",
+					"interfaces",
+					"networks",
+					"status"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"wifi.manager": [
+					"set_radio",
+					"create_interface",
+					"update_interface",
+					"set_interface_enabled",
+					"delete_interface",
+					"confirm",
+					"rollback"
+				]
 			}
 		}
 	}

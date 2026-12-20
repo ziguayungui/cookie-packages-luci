@@ -6,6 +6,6 @@ Reusable LuCI integration packages. The packages contain only the LuCI entry and
 
 | Package | Purpose |
 | --- | --- |
-| `luci-app-wifi-manager` | Adds Network → Wi-Fi Manager to LuCI and opens the standalone `/wifi-manager/` application |
+| `luci-app-wifi-manager` | Adds Network → Wi-Fi Manager and provides native LuCI pages for overview, Radio configuration, interface CRUD, confirmation and rollback |
 
-The Wi-Fi management pages are intentionally not reimplemented inside LuCI. Install `luci-app-wifi-manager` in addition to the Wi-Fi Manager packages from the main packages feed.
+The LuCI pages use the same `wifi.manager` API and LuCI login session as the standalone Admin One interface. Install `wifi-manager` from the main packages feed first; the native LuCI package is independent of `wifi-manager-ui`.
