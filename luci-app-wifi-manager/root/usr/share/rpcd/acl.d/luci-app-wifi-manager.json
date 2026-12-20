@@ -8,7 +8,8 @@
 					"radios",
 					"interfaces",
 					"networks",
-					"status"
+					"status",
+					"scan_nearby"
 				]
 			}
 		},

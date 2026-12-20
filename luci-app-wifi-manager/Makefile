@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-wifi-manager
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=9
+PKG_RELEASE:=12
 
 LUCI_TITLE:=Wi-Fi Manager
 LUCI_DESCRIPTION:=Manage Wi-Fi radios and interfaces inside LuCI

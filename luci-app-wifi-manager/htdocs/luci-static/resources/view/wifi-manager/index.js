@@ -16,6 +16,21 @@ const callSetRadio = rpc.declare({
 	object: 'wifi.manager', method: 'set_radio',
 	params: ['name', 'base_revision', 'channel', 'mode', 'width', 'disabled']
 });
+const callSetRadioTx = rpc.declare({
+	object: 'wifi.manager', method: 'set_radio',
+	params: ['name', 'base_revision', 'channel', 'mode', 'width', 'disabled', 'txpower']
+});
+const callSetRadioCountry = rpc.declare({
+	object: 'wifi.manager', method: 'set_radio',
+	params: ['name', 'base_revision', 'channel', 'mode', 'width', 'disabled', 'country']
+});
+const callSetRadioAll = rpc.declare({
+	object: 'wifi.manager', method: 'set_radio',
+	params: ['name', 'base_revision', 'channel', 'mode', 'width', 'disabled', 'txpower', 'country']
+});
+const callScanNearby = rpc.declare({
+	object: 'wifi.manager', method: 'scan_nearby', params: ['radio']
+});
 const callCreateInterface = rpc.declare({
 	object: 'wifi.manager', method: 'create_interface',
 	params: ['base_revision', 'device', 'ssid', 'network', 'encryption', 'key', 'hidden', 'disabled']
@@ -83,6 +98,16 @@ const STYLE = [
 	'.wm-modal .wm-static{padding-top:8px;font-weight:600}',
 	'.wm-modal .wm-info-strip{margin:2px 0 0;padding:9px 11px;border-radius:6px;background:rgba(127,127,127,.08);font-size:12px;line-height:1.5;opacity:.82}',
 	'.wm-modal .wm-dialog-error{margin:14px 0 0;padding:10px 12px;border:1px solid #fecaca;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.5}',
+	'.wm-modal .wm-warning{margin:0 0 15px;padding:10px 12px;border:1px solid #fcd34d;border-radius:6px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.5}',
+	'.wm-modal .wm-scan-summary{margin:0 0 14px;font-size:13px;line-height:1.55}',
+	'.wm-modal .wm-scan-reco{margin:0 0 14px;padding:11px 13px;border:1px solid #a7f3d0;border-radius:8px;background:#ecfdf5;color:#065f46;font-size:13px;line-height:1.55}',
+	'.wm-modal .wm-scan-scroll{max-height:260px;overflow:auto;border:1px solid rgba(100,116,139,.22);border-radius:6px;margin-bottom:14px}',
+	'.wm-modal .wm-scan-table{width:100%;border-collapse:collapse;font-size:13px}',
+	'.wm-modal .wm-scan-table th,.wm-modal .wm-scan-table td{padding:7px 9px;text-align:left;border-bottom:1px solid rgba(100,116,139,.16);vertical-align:middle}',
+	'.wm-modal .wm-scan-table th{font-size:12px;font-weight:600;opacity:.7}',
+	'.wm-modal .wm-scan-table tr:last-child td{border-bottom:0}',
+	'.wm-modal .wm-rec-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#047857;color:#fff;font-size:11px;font-weight:600}',
+	'.wm-modal .wm-scan-heading{font-weight:600;margin:0 0 7px}',
 	'.wm-modal .wm-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid rgba(100,116,139,.18)}',
 	'@media(max-width:720px){.wm-page .wm-summary{grid-template-columns:1fr}.wm-modal .wm-field{grid-template-columns:1fr;gap:5px}.wm-modal .wm-field-label{padding-top:0}.wm-modal .wm-modal-actions{flex-direction:column-reverse}.wm-modal .wm-modal-actions .btn{width:100%;min-height:38px}}'
 ].join('\n');
@@ -325,12 +350,17 @@ return view.extend({
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '硬件'), E('div', { class: 'v' }, info.hardware?.name || '未知') ]),
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '信道（配置 / 实际）'), E('div', { class: 'v' }, `${channelDisplay(r.channel)} / ${actualChannel ?? '—'}`) ]),
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '接口数量'), E('div', { class: 'v' }, String((r.interfaces || []).length)) ]),
-				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '功率 / 地区码（只读）'), E('div', { class: 'v' }, `${info.txpower ?? '—'} dBm / ${info.country || '—'}`) ])
+				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '当前功率 / 地区码'), E('div', { class: 'v' }, `${info.txpower ?? '—'} dBm / ${info.country || '—'}`) ])
 			]),
 			E('div', { class: 'wm-muted' }, caps.ok
-				? `可选模式：${(caps.modes || []).map(m => m.label).join(' / ') || '未知'}；可手动选择 ${((caps.channels || []).filter(c => !c.restricted && !c.dfs)).length} 个信道。`
+				? `可选模式：${(caps.modes || []).map(m => m.label).join(' / ') || '未知'}；可用信道 ${((caps.channels || []).filter(c => !c.restricted)).length} 个（含 DFS ${((caps.channels || []).filter(c => !c.restricted && c.dfs)).length} 个）。`
 				: `驱动能力不可用：${caps.error || '未读取'}`),
 			E('div', { class: 'wm-actions', style: 'margin-top:10px' }, [
+				E('button', {
+					class: 'btn cbi-button cbi-button-action',
+					disabled: this.data.status?.task ? 'disabled' : null,
+					click: () => this.scanRadio(r)
+				}, '扫描信道'),
 				E('button', {
 					class: 'btn cbi-button cbi-button-edit',
 					disabled: this.data.status?.task ? 'disabled' : null,
@@ -448,7 +478,7 @@ return view.extend({
 		}
 	},
 
-	openRadioDialog: function(r) {
+	openRadioDialog: function(r, overrides) {
 		const caps = (this.data.caps || {})[r.name] || {};
 		const band = r.band || caps.band || null;
 		let modes = Array.isArray(caps.modes) ? caps.modes.slice() : [];
@@ -458,14 +488,14 @@ return view.extend({
 
 		const currentMode = modes.some(m => m.id === r.mode) ? r.mode : modes[0].id;
 		const currentWidth = r.width || 20;
-		const currentChannel = r.channel == null || r.channel === '' || r.channel === 'auto' ? 'auto' : String(r.channel);
+		const currentChannel = overrides?.channel ?? (r.channel == null || r.channel === '' || r.channel === 'auto' ? 'auto' : String(r.channel));
 		const channelList = [ { value: 'auto', label: '自动（由系统选择）' } ];
 
 		for (const c of (caps.channels || [])) {
-			if (c.restricted || c.dfs)
+			if (c.restricted)
 				continue;
 
-			channelList.push({ value: String(c.channel), label: `${c.channel}（${c.mhz} MHz）` });
+			channelList.push({ value: String(c.channel), label: `${c.channel}（${c.mhz} MHz）${c.dfs ? ' · DFS' : ''}` });
 		}
 
 		if (currentChannel !== 'auto' && !channelList.some(o => o.value === currentChannel)) {
@@ -479,6 +509,44 @@ return view.extend({
 			optionEl(m.id, m.label, m.id === currentMode)));
 		const widthSel = E('select', { class: 'cbi-input-select' });
 
+		const initialPower = r.txpower != null && r.txpower !== '' ? Number(r.txpower)
+			: (caps.info?.txpower != null ? Number(caps.info.txpower) : null);
+		let powerValues = (caps.txpowers || []).map(Number);
+
+		if (initialPower != null && !powerValues.includes(initialPower))
+			powerValues.push(initialPower);
+
+		powerValues.sort((a, b) => b - a);
+		const maxPower = powerValues.length ? Math.max(...powerValues) : null;
+		let powerSel;
+
+		if (powerValues.length) {
+			powerSel = E('select', { class: 'cbi-input-select' }, powerValues.map(v =>
+				optionEl(String(v), `${v} dBm${v === maxPower ? '（最大）' : ''}`, v === initialPower)));
+
+			if (initialPower == null) {
+				powerSel.insertBefore(optionEl('', '保持当前设置', true), powerSel.firstChild);
+				powerSel.value = '';
+			}
+		}
+		else
+			powerSel = E('select', { class: 'cbi-input-select' }, [ optionEl('', '驱动未提供功率列表', true) ]);
+
+		const initialCountry = r.country || caps.info?.country || '00';
+		let countryCodes = (caps.countries || []).filter(code => code !== '00');
+
+		if (initialCountry === '00')
+			countryCodes.unshift('00');
+
+		if (!countryCodes.includes(initialCountry))
+			countryCodes.unshift(initialCountry);
+
+		if (!countryCodes.length)
+			countryCodes = [ initialCountry ];
+
+		const countrySel = E('select', { class: 'cbi-input-select' }, countryCodes.map(code =>
+			optionEl(code, code === '00' ? '00 · 驱动默认（世界）' : `${code} · ${caps.country_names?.[code] || '未知地区'}`, code === initialCountry)));
+
 		function selectedMode() {
 			return modes.find(m => m.id === modeSel.value) || modes[0];
 		}
@@ -488,6 +556,22 @@ return view.extend({
 				return null;
 
 			return (caps.channels || []).find(c => String(c.channel) === channelSel.value) || null;
+		}
+
+		const warningNode = E('div', { class: 'wm-warning', style: 'display:none' });
+
+		function syncWarning() {
+			const ch = selectedChannel();
+			const width = Number(widthSel.value);
+			let message = '';
+
+			if (ch?.dfs)
+				message = '所选信道为 DFS（雷达检测）信道：需要当前国家/地区允许；应用过程中 Radio 可能短暂不可用。若驱动或监管域不接受，会自动回滚。';
+			else if (width === 160)
+				message = '160 MHz 通信会占用 DFS 频谱（即使主信道不是 DFS），可能触发雷达检测或占用更多 DFS 频段；不可用时会自动回滚。';
+
+			warningNode.textContent = message;
+			warningNode.style.display = message ? 'block' : 'none';
 		}
 
 		function refreshWidths(keep) {
@@ -504,11 +588,14 @@ return view.extend({
 
 			if (!allowed.map(String).includes(widthSel.value))
 				widthSel.value = String(allowed[0]);
+
+			syncWarning();
 		}
 
 		refreshWidths(currentWidth);
 		channelSel.addEventListener('change', () => refreshWidths(widthSel.value));
 		modeSel.addEventListener('change', () => refreshWidths(widthSel.value));
+		widthSel.addEventListener('change', syncWarning);
 
 		const disabledCb = E('input', { type: 'checkbox', checked: checkedAttr(!!r.disabled) });
 		const errorNode = E('div', { class: 'wm-dialog-error', style: 'display:none' });
@@ -520,8 +607,11 @@ return view.extend({
 			]),
 			field('工作频率', E('div', { class: 'wm-static' }, bandLabel(band) + '（当前 Radio 硬件固定）')),
 			field('无线模式', modeSel, '选择该频段支持的 Wi-Fi 协议代际，显示标签包含向下兼容模式。'),
-			field('信道', channelSel, '自动由系统选择可用信道；手动列表不包含受限或 DFS 信道。'),
+			field('信道', channelSel, '自动由系统选择可用信道；带 DFS 标记的信道需要监管域允许，可能等待雷达检测。'),
 			field('通信宽度', widthSel, '选项随无线模式和信道能力变化。160 MHz 可能使用 DFS 频率。'),
+			warningNode,
+			field('发射功率', powerSel, '来自 iwinfo txpowerlist；应用后校验驱动实际功率，未生效会自动回滚。'),
+			field('国家/地区', countrySel, '会影响可用信道、发射功率与 DFS；应用后校验驱动回报。默认 00 仅在未显式设置时显示，不能从具体国家切回。'),
 			field('启停', E('label', { class: 'wm-check' }, [ disabledCb, '禁用此 Radio' ])),
 			E('div', { class: 'wm-info-strip' }, `当前驱动信息：${caps.ok ? `${caps.info?.hardware?.name || '未知硬件'}，功率 ${caps.info?.txpower ?? '—'} dBm，地区码 ${caps.info?.country || '—'}` : (caps.error || '不可用')}`),
 			errorNode,
@@ -534,7 +624,19 @@ return view.extend({
 						this.startBusy('应用 Radio 配置');
 						try {
 							let channelValue = channelSel.value === 'auto' ? 0 : Number(channelSel.value);
-							let res = await callSetRadio(r.name, this.data.status.revision, channelValue, modeSel.value, Number(widthSel.value), !!disabledCb.checked);
+							let selectedPower = powerSel.value === '' ? null : Number(powerSel.value);
+							let txpowerChanged = selectedPower !== initialPower && selectedPower != null;
+							let countryChanged = countrySel.value !== initialCountry;
+							let baseArgs = [ r.name, this.data.status.revision, channelValue, modeSel.value, Number(widthSel.value), !!disabledCb.checked ];
+							let res;
+							if (txpowerChanged && countryChanged)
+								res = await callSetRadioAll(...baseArgs, selectedPower, countrySel.value);
+							else if (txpowerChanged)
+								res = await callSetRadioTx(...baseArgs, selectedPower);
+							else if (countryChanged)
+								res = await callSetRadioCountry(...baseArgs, countrySel.value);
+							else
+								res = await callSetRadio(...baseArgs);
 							if (!res.ok) {
 								this.stopBusy();
 								showDialogError(errorNode, res.error);
@@ -554,6 +656,116 @@ return view.extend({
 			])
 		]);
 		ui.showModal('修改 Radio 配置', body);
+	},
+
+	scanRadio: function(r) {
+		ui.showModal('扫描周边信道 — ' + r.name, [
+			E('div', { class: 'wm-modal' }, [ E('p', { class: 'spinner' }, '正在扫描周边 Wi-Fi，请稍候…') ])
+		]);
+
+		callScanNearby(r.name).then((res) => {
+			if (!res || res.ok !== true) {
+				let message = res?.error || '扫描失败';
+				ui.showModal('信道扫描失败', [
+					E('div', { class: 'wm-modal' }, [
+						E('div', { class: 'wm-dialog-error', style: 'display:block' }, message),
+						E('div', { class: 'wm-modal-actions' }, [
+							E('button', { class: 'btn', click: () => ui.hideModal() }, '关闭')
+						])
+					])
+				]);
+				return;
+			}
+			this.showScanResult(r, res);
+		}).catch((e) => {
+			ui.showModal('信道扫描失败', [
+				E('div', { class: 'wm-modal' }, [
+					E('div', { class: 'wm-dialog-error', style: 'display:block' }, e.message || String(e)),
+					E('div', { class: 'wm-modal-actions' }, [
+						E('button', { class: 'btn', click: () => ui.hideModal() }, '关闭')
+					])
+				])
+			]);
+		});
+	},
+
+	showScanResult: function(r, res) {
+		const caps = (this.data.caps || {})[r.name] || {};
+		const width = r.width || 20;
+		const bandNum = r.band === '2g' ? 2 : r.band === '5g' ? 5 : r.band === '6g' ? 6 : null;
+		const neighbors = (res.results || []).filter(n => bandNum == null || n.band == null || Number(n.band) === bandNum);
+		const candidates = (caps.channels || []).filter(c => !c.restricted && !c.dfs && channelSupportsWidth(c, width));
+		const scored = candidates.map(c => {
+			let score = 0;
+			let primary = 0;
+
+			for (const n of neighbors) {
+				const nfreq = Number(n.mhz);
+				const nwidth = Number(n.width) || 20;
+
+				if (!Number.isFinite(nfreq) || !Number.isFinite(c.mhz))
+					continue;
+
+				const overlap = Math.min(c.mhz + width / 2, nfreq + nwidth / 2) - Math.max(c.mhz - width / 2, nfreq - nwidth / 2);
+
+				if (overlap > 0) {
+					const weight = Math.pow(10, ((Number(n.signal) || -100) + 100) / 20);
+					score += (overlap / width) * weight;
+
+					if (Number(n.channel) === Number(c.channel))
+						primary++;
+				}
+			}
+
+			return { channel: c.channel, mhz: c.mhz, score: Number(score.toFixed(2)), primary };
+		}).sort((a, b) => a.score - b.score || a.channel - b.channel);
+
+		const best = scored[0] || null;
+		const neighborRows = neighbors.slice().sort((a, b) => (Number(b.signal) || -200) - (Number(a.signal) || -200)).map(n =>
+			E('tr', {}, [
+				E('td', {}, n.ssid || '（隐藏）'),
+				E('td', {}, String(n.channel ?? '—')),
+				E('td', {}, n.signal != null ? `${n.signal} dBm` : '—'),
+				E('td', {}, `${n.width || 20} MHz`)
+			]));
+		const candidateRows = scored.slice(0, 6).map((c, index) =>
+			E('tr', {}, [
+				E('td', {}, [ String(c.channel), index === 0 ? E('span', { class: 'wm-rec-badge' }, '推荐') : null ]),
+				E('td', {}, `${c.mhz} MHz`),
+				E('td', {}, String(c.primary)),
+				E('td', {}, String(c.score))
+			]));
+
+		const body = E('div', { class: 'wm-modal' }, [
+			E('div', { class: 'wm-scan-summary' }, `在 ${r.name}（${res.ifname}）上发现 ${neighbors.length} 个邻近 BSSID。以下推荐基于当前通信宽度 ${width} MHz，按频谱重叠和信号强度加权评分，分数越低越好；扫描可能让无线短暂受影响。`),
+			best ? E('div', { class: 'wm-scan-reco' }, [
+				'推荐信道：', E('strong', {}, String(best.channel)),
+				`（${best.mhz} MHz）。相对干扰分 ${best.score}，同主信道邻居 ${best.primary} 个。`
+			]) : E('div', { class: 'wm-warning' }, '当前没有可推荐的非 DFS 信道；请检查能力列表或当前宽度。'),
+			E('div', { class: 'wm-scan-heading' }, '候选信道'),
+			candidateRows.length ? E('div', { class: 'wm-scan-scroll' }, E('table', { class: 'wm-scan-table' }, [
+				E('thead', {}, E('tr', {}, [ E('th', {}, '信道'), E('th', {}, '频率'), E('th', {}, '同主信道邻居'), E('th', {}, '干扰分') ])),
+				E('tbody', {}, candidateRows)
+			])) : E('p', {}, '没有候选信道。'),
+			E('div', { class: 'wm-scan-heading', style: 'margin-top:14px' }, `周边 Wi-Fi（${neighbors.length}）`),
+			neighborRows.length ? E('div', { class: 'wm-scan-scroll' }, E('table', { class: 'wm-scan-table' }, [
+				E('thead', {}, E('tr', {}, [ E('th', {}, 'SSID'), E('th', {}, '信道'), E('th', {}, '信号'), E('th', {}, '宽度') ])),
+				E('tbody', {}, neighborRows)
+			])) : E('p', {}, '没有扫描到周边 Wi-Fi。'),
+			E('div', { class: 'wm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '关闭'),
+				E('button', { class: 'btn', click: () => this.scanRadio(r) }, '重新扫描'),
+				best ? E('button', {
+					class: 'btn cbi-button-action important',
+					click: () => {
+						ui.hideModal();
+						this.openRadioDialog(r, { channel: String(best.channel) });
+					}
+				}, '采用推荐信道') : null
+			])
+		]);
+
+		ui.showModal('信道扫描 — ' + r.name, body);
 	},
 
 	openInterfaceDialog: function(existing) {
