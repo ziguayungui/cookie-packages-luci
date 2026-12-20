@@ -96,6 +96,38 @@ function checkedAttr(value) {
 	return value ? 'checked' : null;
 }
 
+function ssidError(value) {
+	const bytes = new TextEncoder().encode(value || '').length;
+	if (bytes < 1 || bytes > 32) return 'SSID 长度必须为 1–32 字节';
+	for (let i = 0; i < (value || '').length; i++) {
+		const c = value.charCodeAt(i);
+		if (c < 32 || c === 127) return 'SSID 不能包含控制字符';
+	}
+	return '';
+}
+
+function keyError(value) {
+	if (value.length < 8 || value.length > 63 || !/^[ -~]+$/.test(value))
+		return '密码须为 8–63 位可打印 ASCII 字符';
+	return '';
+}
+
+function modeWidth(mode) {
+	if (mode.includes('160')) return 160;
+	if (mode.includes('80')) return 80;
+	if (mode.includes('40')) return 40;
+	return 20;
+}
+
+function channelSupportsMode(ch, mode) {
+	const flags = ch?.flags || [];
+	const width = modeWidth(mode);
+	if (width === 40) return !(flags.includes('no_ht40+') && flags.includes('no_ht40-'));
+	if (width === 80) return !flags.includes('no_80mhz');
+	if (width === 160) return !flags.includes('no_160mhz');
+	return true;
+}
+
 function radioLabel(data, name) {
 	const r = data.radios.find(x => x.name === name);
 	if (!r) return name;
@@ -228,7 +260,8 @@ return view.extend({
 	},
 
 	renderTask: function(task) {
-		const remain = Math.max(0, (task.deadline || 0) - Math.floor(Date.now() / 1000));
+		const remain = task.remaining != null ? task.remaining : Math.max(0, (task.deadline || 0) - Math.floor(Date.now() / 1000));
+		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		return E('div', { class: 'wm-task' }, [
 			E('div', {}, [
@@ -394,15 +427,22 @@ return view.extend({
 
 	openRadioDialog: function(r) {
 		const caps = (this.data.caps || {})[r.name] || {};
-		const channels = (caps.channels || []).filter(c => !c.restricted).map(c => String(c.channel));
+		const channels = (caps.channels || []).filter(c => !c.restricted && !c.dfs).map(c => String(c.channel));
 		if (r.channel && !channels.includes(String(r.channel))) channels.unshift(String(r.channel));
-		const htmodeList = (caps.htmodes || []).slice();
+		const curCh = (caps.channels || []).find(c => String(c.channel) === String(r.channel));
+		const htmodeList = (caps.htmodes || []).filter(m => !curCh || channelSupportsMode(curCh, m));
 		if (r.htmode && !htmodeList.includes(r.htmode)) htmodeList.unshift(r.htmode);
 
 		const channelSel = E('select', { class: 'cbi-input-select' }, channels.map(ch =>
-			optionEl(ch, `${ch} 信道`, ch === String(r.channel))));
+			optionEl(ch, `${ch} 信道${(caps.channels || []).find(c => String(c.channel) === ch)?.dfs ? '（DFS）' : ''}`, ch === String(r.channel))));
 		const modeSel = E('select', { class: 'cbi-input-select' }, htmodeList.map(m =>
 			optionEl(m, m, m === r.htmode)));
+		channelSel.addEventListener('change', () => {
+			const ch = (caps.channels || []).find(c => String(c.channel) === String(channelSel.value));
+			const allowed = (caps.htmodes || []).filter(m => !ch || channelSupportsMode(ch, m));
+			if (!allowed.includes(modeSel.value)) allowed.unshift(modeSel.value);
+			modeSel.replaceChildren(...allowed.map(m => optionEl(m, m, m === modeSel.value)));
+		});
 		const disabledCb = E('input', { type: 'checkbox', checked: checkedAttr(!!r.disabled) });
 		const errorNode = E('div', { class: 'alert-message error wm-dialog-error' });
 
@@ -463,6 +503,9 @@ return view.extend({
 		const encSel = E('select', { class: 'cbi-input-select' }, ENCRYPTIONS.map(([v, label]) =>
 			optionEl(v, label, v === defaultEnc)));
 		const keyInput = E('input', { type: 'password', class: 'cbi-input-password', value: '', autocomplete: 'new-password' });
+		const keyField = field('Wi-Fi 密码', keyInput, isEdit ? '留空保持不变；长度为 8–63 位可打印 ASCII 字符。' : '8–63 位可打印 ASCII 字符；加密方式为 none 时可留空。');
+		encSel.addEventListener('change', () => { keyField.style.display = encSel.value === 'none' ? 'none' : ''; });
+		keyField.style.display = encSel.value === 'none' ? 'none' : '';
 		const hiddenCb = E('input', { type: 'checkbox', checked: checkedAttr(!!existing?.hidden) });
 		const disabledCb = E('input', { type: 'checkbox', checked: checkedAttr(!!existing?.disabled) });
 		const errorNode = E('div', { class: 'alert-message error wm-dialog-error' });
@@ -473,7 +516,7 @@ return view.extend({
 			field('Wi-Fi 名称（SSID）', ssidInput, '1–32 字节，支持中文。'),
 			field('关联 Network', networkSel, '仅列出 allow 的 Network。'),
 			field('加密方式', encSel),
-			field('Wi-Fi 密码', keyInput, isEdit ? '留空保持不变；长度为 8–63 位可打印 ASCII 字符。' : '8–63 位可打印 ASCII 字符；加密方式为 none 时可留空。'),
+			keyField,
 			field('选项', E('div', {}, [
 				E('label', { style: 'margin-right:16px' }, [ hiddenCb, ' 隐藏 SSID' ]),
 				E('label', {}, [ disabledCb, ' 暂不启用' ])
@@ -485,8 +528,9 @@ return view.extend({
 					class: 'btn cbi-button-action important',
 					click: async () => {
 						const encrypted = encSel.value !== 'none';
-						if (!ssidInput.value.length) {
-							errorNode.textContent = '请输入 SSID';
+						const sErr = ssidError(ssidInput.value);
+						if (sErr) {
+							errorNode.textContent = sErr;
 							errorNode.classList.add('show');
 							return;
 						}
@@ -494,6 +538,14 @@ return view.extend({
 							errorNode.textContent = '请设置 Wi-Fi 密码';
 							errorNode.classList.add('show');
 							return;
+						}
+						if (encrypted && keyInput.value) {
+							const kErr = keyError(keyInput.value);
+							if (kErr) {
+								errorNode.textContent = kErr;
+								errorNode.classList.add('show');
+								return;
+							}
 						}
 						this.startBusy(isEdit ? '保存 Wi-Fi 接口' : '创建 Wi-Fi 接口');
 						try {
@@ -570,8 +622,9 @@ return view.extend({
 		const el = this.root.querySelector('.wm-countdown');
 		if (!el) return;
 		const task = this.data?.status?.task;
-		if (!task) return;
-		const remain = Math.max(0, (task.deadline || 0) - Math.floor(Date.now() / 1000));
+		const anchor = this.taskAnchor;
+		if (!task || !anchor || anchor.id !== task.id) return;
+		const remain = Math.max(0, anchor.remaining - Math.floor((Date.now() - anchor.at) / 1000));
 		el.textContent = String(remain);
 		if (remain === 0 && !this.refreshing) this.refresh();
 	},
