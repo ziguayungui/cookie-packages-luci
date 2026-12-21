@@ -8,11 +8,19 @@
 const callOverview = rpc.declare({ object: 'network.manager', method: 'overview' });
 const callUpdateLan = rpc.declare({
 	object: 'network.manager', method: 'update_lan',
-	params: ['base_revision', 'ipaddr', 'dhcp_start', 'dhcp_end', 'leasetime']
+	params: ['base_revision', 'ipaddr', 'dhcp_start', 'dhcp_end', 'leasetime', 'dhcp_enabled', 'dns', 'dns_changed']
 });
 const callUpdateWan = rpc.declare({
 	object: 'network.manager', method: 'update_wan',
 	params: ['name', 'base_revision', 'proto', 'ipaddr', 'gateway', 'dns', 'username', 'password']
+});
+const callSaveReservation = rpc.declare({
+	object: 'network.manager', method: 'save_reservation',
+	params: ['section', 'base_revision', 'name', 'mac', 'ip']
+});
+const callDeleteReservation = rpc.declare({
+	object: 'network.manager', method: 'delete_reservation',
+	params: ['section', 'base_revision']
 });
 const callConfirm = rpc.declare({
 	object: 'network.manager', method: 'confirm', params: ['task']
@@ -59,6 +67,8 @@ const STYLE = [
 	'.nm-modal input[type=text],.nm-modal input[type=password],.nm-modal select{width:100%;box-sizing:border-box;min-height:38px;margin:0;padding:8px 10px;border:1px solid rgba(100,116,139,.38);border-radius:6px;background:var(--background-color-high,#fff);color:inherit;font:inherit;line-height:1.4;box-shadow:none}',
 	'.nm-modal input[type=text]:focus,.nm-modal input[type=password]:focus,.nm-modal select:focus{outline:2px solid rgba(59,130,246,.22);border-color:#3b82f6}',
 	'.nm-modal .nm-field-help{margin-top:5px;font-size:12px;line-height:1.45;opacity:.68}',
+	'.nm-modal .nm-check{display:inline-flex;align-items:center;gap:8px;margin:0;padding-top:7px;font-weight:500;color:inherit;cursor:pointer}',
+	'.nm-modal .nm-check input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none;accent-color:#2563eb}',
 	'.nm-modal .nm-info-strip{margin:2px 0 0;padding:9px 11px;border-radius:6px;background:rgba(127,127,127,.08);font-size:12px;line-height:1.5;opacity:.82}',
 	'.nm-modal .nm-dialog-error{margin:14px 0 0;padding:10px 12px;border:1px solid #fecaca;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.5}',
 	'.nm-modal .nm-warning{margin:0 0 15px;padding:10px 12px;border:1px solid #fcd34d;border-radius:6px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.5}',
@@ -180,15 +190,34 @@ return view.extend({
 			E('div', { class: 'cbi-section' }, [
 				E('div', { class: 'nm-head' }, [
 					E('h3', {}, '本地网络'),
-					E('div', { class: 'nm-muted' }, '主网络 / 访客 / IoT 的首个切片；目前只开放主网络编辑。')
+					E('div', { class: 'nm-muted' }, '当前开放主网络与 DHCP 设置；访客/IoT 暂不做。')
 				]),
 				E('div', { class: 'nm-grid' }, networks.map(n => this.renderNetwork(n, task))),
 				E('div', { class: 'nm-note' }, '修改主网络会重新加载 network 和 DHCP 服务；其他本地网络和将来创建的访客/IoT 网络会沿用同一网络模型。')
 			]),
 			E('div', { class: 'cbi-section' }, [
 				E('div', { class: 'nm-head' }, [
+					E('h3', {}, 'DHCP 地址预留'),
+					E('button', {
+						class: 'btn cbi-button cbi-button-add',
+						disabled: task ? 'disabled' : null,
+						click: () => this.openReservationDialog(null)
+					}, '添加地址预留')
+				]),
+				this.renderReservations(data.reservations || [], task),
+				E('div', { class: 'nm-note' }, '预留地址通过 DHCP 固定分配给指定 MAC；客户端重新连接或续租后生效。地址必须位于主网络子网内，且不能与现有预留重复。')
+			]),
+			E('div', { class: 'cbi-section' }, [
+				E('div', { class: 'nm-head' }, [
+					E('h3', {}, '当前 DHCP 租约'),
+					E('div', { class: 'nm-muted' }, '来自 dnsmasq 的当前动态租约（只读）。')
+				]),
+				this.renderLeases(data.leases || [])
+			]),
+			E('div', { class: 'cbi-section' }, [
+				E('div', { class: 'nm-head' }, [
 					E('h3', {}, '上网 / WAN'),
-					E('div', { class: 'nm-muted' }, '当前只读展示每条 WAN 的配置和运行状态。')
+					E('div', { class: 'nm-muted' }, '支持 DHCP / 静态 IPv4 / PPPoE；wan6 仅只读。')
 				]),
 				this.renderWan(wan, task)
 			]),
@@ -199,7 +228,7 @@ return view.extend({
 				]),
 				this.renderPorts(ports)
 			]),
-			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。WAN、VLAN、防火墙和访客/IoT 网络编排会在后续切片中接入。')
+			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。访客/IoT 暂不做；VLAN、端口角色、IPv6、防火墙等会在后续切片中接入。')
 		];
 	},
 
@@ -208,7 +237,7 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const scope = task.kind === 'wan' ? `WAN ${task.target}` : '网络';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : '网络';
 		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
@@ -254,8 +283,10 @@ return view.extend({
 			E('div', { class: 'nm-grid2' }, [
 				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '路由器地址'), E('div', { class: 'v' }, n.ipaddr || '—') ]),
 				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '接口 / 设备'), E('div', { class: 'v' }, `${n.name} → ${n.device || '—'}`) ]),
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCPv4 状态'), E('div', { class: 'v' }, dhcp.enabled === false ? '已关闭（手动地址）' : '已启用') ]),
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCP 租期 / 地址数'), E('div', { class: 'v' }, `${dhcp.leasetime || '—'} / ${dhcp.limit ?? '—'}`) ]),
 				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCP 地址池'), E('div', { class: 'v' }, dhcp.start_addr ? `${dhcp.start_addr} – ${dhcp.end_addr}` : '—') ]),
-				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCP 租期 / 地址数'), E('div', { class: 'v' }, `${dhcp.leasetime || '—'} / ${dhcp.limit ?? '—'}`) ])
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCP 下发的 DNS'), E('div', { class: 'v' }, (dhcp.dns && dhcp.dns.length) ? dhcp.dns.join(', ') : '自动（路由器）') ])
 			]),
 			E('div', { class: 'nm-muted' }, ssids.length ? `绑定的 SSID：${ssids.join('、')}` : '没有 Wi-Fi SSID 绑定此网络。'),
 			(n.runtime_ipv4 && n.runtime_ipv4.length) ? E('div', { class: 'nm-muted' }, `运行时地址：${n.runtime_ipv4.join('、')}`) : null,
@@ -273,6 +304,49 @@ return view.extend({
 		}
 
 		return E('div', { class: 'nm-card' }, children);
+	},
+
+	renderReservations: function(list, task) {
+		if (!list.length)
+			return E('p', { class: 'nm-muted' }, '还没有地址预留。');
+
+		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, '名称'), E('th', {}, 'MAC'), E('th', {}, 'IP 地址'), E('th', {}, '操作')
+			])),
+			E('tbody', {}, list.map(r => E('tr', {}, [
+				E('td', {}, [ E('strong', {}, r.name || '（未命名）'), E('div', { class: 'nm-sub' }, r.section) ]),
+				E('td', {}, (r.macs || []).join(', ') || '—'),
+				E('td', {}, r.ip || '—'),
+				E('td', {}, E('div', { class: 'nm-actions' }, [
+					E('button', {
+						class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
+						click: () => this.openReservationDialog(r)
+					}, '编辑'),
+					E('button', {
+						class: 'btn cbi-button cbi-button-remove', disabled: task ? 'disabled' : null,
+						click: () => this.deleteReservation(r)
+					}, '删除')
+				]))
+			])))
+		]));
+	},
+
+	renderLeases: function(list) {
+		if (!list.length)
+			return E('p', { class: 'nm-muted' }, '当前没有动态 DHCP 租约（或 dnsmasq 租约文件为空）。');
+
+		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, '主机名'), E('th', {}, 'IP 地址'), E('th', {}, 'MAC'), E('th', {}, '租约到期')
+			])),
+			E('tbody', {}, list.map(l => E('tr', {}, [
+				E('td', {}, l.hostname || '（未知）'),
+				E('td', {}, l.ip || '—'),
+				E('td', {}, l.mac || '—'),
+				E('td', {}, l.expires ? new Date(l.expires * 1000).toLocaleString() : '—')
+			])))
+		]));
 	},
 
 	renderWan: function(wan, task) {
@@ -365,6 +439,8 @@ return view.extend({
 			leases.push([ leaseValue, leaseValue ]);
 
 		const leaseSel = E('select', { class: 'cbi-input-select' }, leases.map(x => optionEl(x[0], x[1], x[0] === leaseValue)));
+		const dhcpCb = E('input', { type: 'checkbox', checked: n.dhcp?.enabled !== false ? 'checked' : null });
+		const dnsInput = E('input', { type: 'text', value: (n.dhcp?.dns || []).join(', '), spellcheck: 'false', autocomplete: 'off' });
 		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
 
 		const body = E('div', { class: 'nm-form nm-modal' }, [
@@ -382,6 +458,8 @@ return view.extend({
 			field('DHCP 起始地址', startInput, '第一个可分配的地址；必须在新 LAN 子网内，且不能包含路由器地址。'),
 			field('DHCP 结束地址', endInput, '最后一个可分配的地址；地址池最多 4096 个地址。'),
 			field('DHCP 租期', leaseSel, '租约到期时间。修改后客户端在下一次续租时生效。'),
+			field('DHCPv4 服务器', E('label', { class: 'nm-check' }, [ dhcpCb, '启用 DHCPv4 地址分配' ]), '关闭后新设备需要手动配置 IP；已有客户端仍保留当前地址，IPv6/RA 设置不受此开关影响。'),
+			field('DHCP 下发的 DNS', dnsInput, '可选，留空表示使用路由器自身；多个用逗号或空格分隔，仅 IPv4。'),
 			E('div', { class: 'nm-info-strip' }, `当前配置：${n.ipaddr || '—'}，租期 ${leaseValue}。此版本只修改主网络 lan；不会改动 Wi-Fi、WAN 或防火墙。`),
 			errorNode,
 			E('div', { class: 'nm-modal-actions' }, [
@@ -392,7 +470,7 @@ return view.extend({
 						hideDialogError(errorNode);
 						this.startBusy('应用主网络配置');
 						try {
-							let res = await callUpdateLan(this.data.revision, ipInput.value.trim(), startInput.value.trim(), endInput.value.trim(), leaseSel.value);
+							let res = await callUpdateLan(this.data.revision, ipInput.value.trim(), startInput.value.trim(), endInput.value.trim(), leaseSel.value, dhcpCb.checked ? '1' : '0', dnsInput.value.trim(), true);
 
 							if (!res || res.ok !== true) {
 								this.stopBusy();
@@ -418,6 +496,82 @@ return view.extend({
 		]);
 
 		ui.showModal('修改主网络', body);
+	},
+
+	openReservationDialog: function(existing) {
+		const nameInput = E('input', { type: 'text', value: existing?.name || '', spellcheck: 'false', autocomplete: 'off' });
+		const macInput = E('input', { type: 'text', value: (existing?.macs || []).join(', '), spellcheck: 'false', autocomplete: 'off' });
+		const ipInput = E('input', { type: 'text', value: existing?.ip || '', spellcheck: 'false', autocomplete: 'off' });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '地址预留会让 DHCP 始终把指定 IP 分配给该 MAC。保存后需要确认；未确认会自动回滚。'),
+			field('名称（可选）', nameInput, '设备名称或 DNS 主机名，最多 63 字节。'),
+			field('MAC 地址', macInput, '格式 aa:bb:cc:dd:ee:ff；多个 MAC 用逗号分隔。不能使用组播/广播/全零 MAC。'),
+			field('预留 IP 地址', ipInput, `必须位于当前 LAN 子网内，且不能是网关、网络或广播地址。`),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', {
+					class: 'btn cbi-button-action important',
+					click: async () => {
+						hideDialogError(errorNode);
+						this.startBusy('保存 DHCP 地址预留');
+						try {
+							let res = await callSaveReservation(existing?.section || '', this.data.revision, nameInput.value.trim(), macInput.value.trim(), ipInput.value.trim());
+							if (!res || res.ok !== true) {
+								this.stopBusy();
+								showDialogError(errorNode, res?.error || '保存地址预留失败');
+								ui.showModal(existing ? '修改地址预留' : '添加地址预留', body);
+								return;
+							}
+							this.stopBusy();
+							this.notice = ''; this.error = ''; this.timedOut = false;
+							await this.refresh();
+						}
+						catch (e) {
+							this.stopBusy();
+							this.error = e.message || String(e);
+							await this.refresh();
+						}
+					}
+				}, '保存并等待确认')
+			])
+		]);
+		ui.showModal(existing ? '修改地址预留' : '添加地址预留', body);
+	},
+
+	deleteReservation: function(item) {
+		const body = E('div', { class: 'nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `要删除地址预留吗？${item.name ? item.name + ' · ' : ''}${item.ip || ''}（${(item.macs || []).join(', ')}）`),
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', {
+					class: 'btn cbi-button-remove important',
+					click: async () => {
+						this.startBusy('删除 DHCP 地址预留');
+						try {
+							let res = await callDeleteReservation(item.section, this.data.revision);
+							if (!res || res.ok !== true) {
+								this.stopBusy();
+								this.error = res?.error || '删除地址预留失败';
+								await this.refresh();
+								return;
+							}
+							this.stopBusy();
+							this.notice = ''; this.error = ''; this.timedOut = false;
+							await this.refresh();
+						}
+						catch (e) {
+							this.stopBusy();
+							this.error = e.message || String(e);
+							await this.refresh();
+						}
+					}
+				}, '删除地址预留')
+			])
+		]);
+		ui.showModal('删除地址预留', body);
 	},
 
 	openWanDialog: function(w) {

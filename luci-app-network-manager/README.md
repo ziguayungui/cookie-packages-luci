@@ -4,7 +4,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r3
+- `luci-app-network-manager` 0.1.0-r4
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
@@ -41,3 +41,12 @@ Known limitations mirror the backend: only main LAN static IPv4 + DHCP pool/leas
 ## WAN addition (0.1.0-r3)
 
 WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog switches between DHCP, static IPv4 and PPPoE fields and uses the same persistent countdown banner. PPPoE passwords are write-only; stored password is shown only as `has_password`, blank password keeps the existing one. WAN confirm removes pending state after finalization and refreshes in place without redirect. Verified through real UI static apply → pending banner (`WAN wan ...`) → confirm. API/UCI matched; unconfirmed PPPoE auto-rolled back. Original config restored and device rebooted.
+
+
+## DHCP additions (0.1.0-r4)
+
+- 主网络弹窗新增 “DHCPv4 服务器” 开关和 “DHCP 下发的 DNS” 输入；现有池/租期/地址/网关地址字段保留。
+- 新页面区域 “DHCP 地址预留”：列表 + 添加/编辑/删除（名称可选、MAC 可多个、IPv4 固定）。删除走确认弹窗。
+- 新只读区域 “当前 DHCP 租约”：来自 dnsmasq 租约文件的主机名/IP/MAC/到期时间。
+- Pending banner maps `kind=reservation` to `地址预留 <IP> 新配置已生效`，确认/立即回滚共用同一事务。
+- 真机 UI 验证（2026-12-22）：DHCP 开关/DNS 字段与 reservation add/edit/delete confirm 均通过；API/UCI 与页面回读一致；仅真实客户端取得预留 IP 未实测。

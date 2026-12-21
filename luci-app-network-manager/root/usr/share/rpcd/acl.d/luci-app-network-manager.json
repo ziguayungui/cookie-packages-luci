@@ -15,7 +15,9 @@
 					"update_lan",
 					"update_wan",
 					"confirm",
-					"rollback"
+					"rollback",
+					"save_reservation",
+					"delete_reservation"
 				]
 			}
 		}
