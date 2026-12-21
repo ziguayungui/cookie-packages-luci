@@ -10,6 +10,10 @@ const callUpdateLan = rpc.declare({
 	object: 'network.manager', method: 'update_lan',
 	params: ['base_revision', 'ipaddr', 'dhcp_start', 'dhcp_end', 'leasetime']
 });
+const callUpdateWan = rpc.declare({
+	object: 'network.manager', method: 'update_wan',
+	params: ['name', 'base_revision', 'proto', 'ipaddr', 'gateway', 'dns', 'username', 'password']
+});
 const callConfirm = rpc.declare({
 	object: 'network.manager', method: 'confirm', params: ['task']
 });
@@ -186,7 +190,7 @@ return view.extend({
 					E('h3', {}, '上网 / WAN'),
 					E('div', { class: 'nm-muted' }, '当前只读展示每条 WAN 的配置和运行状态。')
 				]),
-				this.renderWan(wan)
+				this.renderWan(wan, task)
 			]),
 			E('div', { class: 'cbi-section' }, [
 				E('div', { class: 'nm-head' }, [
@@ -204,7 +208,8 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const title = pending ? '新网络配置已生效，请确认保留' : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : '网络';
+		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
 		if (pending) {
@@ -270,14 +275,14 @@ return view.extend({
 		return E('div', { class: 'nm-card' }, children);
 	},
 
-	renderWan: function(wan) {
+	renderWan: function(wan, task) {
 		if (!wan.length)
 			return E('p', { class: 'nm-muted' }, '没有 WAN 接口。');
 
 		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
 			E('thead', {}, E('tr', {}, [
 				E('th', {}, '接口'), E('th', {}, '协议'), E('th', {}, '设备'), E('th', {}, '状态'),
-				E('th', {}, '地址'), E('th', {}, '网关'), E('th', {}, 'DNS')
+				E('th', {}, '地址'), E('th', {}, '网关'), E('th', {}, 'DNS'), E('th', {}, '操作')
 			])),
 			E('tbody', {}, wan.map(w => E('tr', {}, [
 				E('td', {}, [ E('strong', {}, w.name), w.zone ? E('div', { class: 'nm-sub' }, `zone ${w.zone}`) : null ]),
@@ -286,7 +291,12 @@ return view.extend({
 				E('td', {}, E('span', { class: 'nm-badge ' + (w.up ? 'ok' : 'off') }, w.up ? '已连接' : '未连接')),
 				E('td', {}, (w.ipv4 || []).join(', ') || '—'),
 				E('td', {}, w.gateway || '—'),
-				E('td', {}, (w.dns || []).join(', ') || '—')
+				E('td', {}, (w.dns || []).join(', ') || '—'),
+				E('td', {}, w.editable ? E('button', {
+					class: 'btn cbi-button cbi-button-edit',
+					disabled: task ? 'disabled' : null,
+					click: () => this.openWanDialog(w)
+				}, '编辑') : E('span', { class: 'nm-muted' }, '只读'))
 			])))
 		]));
 	},
@@ -408,6 +418,94 @@ return view.extend({
 		]);
 
 		ui.showModal('修改主网络', body);
+	},
+
+	openWanDialog: function(w) {
+		const protoSel = E('select', { class: 'cbi-input-select' }, [
+			optionEl('dhcp', 'DHCP（自动获取地址）', w.proto === 'dhcp'),
+			optionEl('static', '静态 IPv4 地址', w.proto === 'static'),
+			optionEl('pppoe', 'PPPoE（宽带拨号）', w.proto === 'pppoe')
+		]);
+		const ipInput = E('input', { type: 'text', value: w.config_ipaddr || '', spellcheck: 'false', autocomplete: 'off' });
+		const gwInput = E('input', { type: 'text', value: w.config_gateway || '', spellcheck: 'false', autocomplete: 'off' });
+		const dnsInput = E('input', { type: 'text', value: (w.config_dns || []).join(', '), spellcheck: 'false', autocomplete: 'off' });
+		const userInput = E('input', { type: 'text', value: w.username || '', spellcheck: 'false', autocomplete: 'off' });
+		const passInput = E('input', {
+			type: 'password', value: '', autocomplete: 'new-password',
+			placeholder: w.has_password ? '留空保持当前密码' : '请输入 PPPoE 密码'
+		});
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const staticBox = E('div', {}, [
+			field('WAN IPv4 地址', ipInput, 'CIDR，例如 203.0.113.2/24。仅 IPv4，前缀 1–30。'),
+			field('网关', gwInput, '必须位于 WAN 子网内，且不能等于 WAN 地址或网络/广播地址。'),
+			field('DNS 服务器', dnsInput, '可选；多个用逗号或空格分隔，仅 IPv4，例如 1.1.1.1, 8.8.8.8。')
+		]);
+		const pppoeBox = E('div', {}, [
+			field('PPPoE 用户名', userInput, '运营商提供的宽带账号。'),
+			field('PPPoE 密码', passInput, w.has_password ? '已有密码不会回显；留空表示保持当前密码。' : '首次配置 PPPoE 必须填写密码；密码不会回显。')
+		]);
+
+		function syncFields() {
+			staticBox.style.display = protoSel.value === 'static' ? '' : 'none';
+			pppoeBox.style.display = protoSel.value === 'pppoe' ? '' : 'none';
+		}
+
+		protoSel.addEventListener('change', syncFields);
+		syncFields();
+
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, [
+				E('div', {}, `修改 WAN 接口 ${w.name}（${w.device || '未知设备'}）会重新加载网络配置，依赖此 WAN 的连接可能中断。`),
+				E('div', {}, '修改采用持久试用：未在倒计时内确认会自动回滚。若你正通过该 WAN 远程管理设备，连接可能暂时中断，超时后恢复。')
+			]),
+			E('div', { class: 'nm-warning' }, '修改 DHCP/静态地址/PPPoE 会影响这条 WAN 的上网方式；请确认账号、网关和 DNS 正确。当前 WAN6（IPv6）和端口角色不在此轮编辑范围。'),
+			field('连接方式', protoSel, 'DHCP 自动获取，或静态 IPv4，或 PPPoE 宽带拨号。'),
+			staticBox,
+			pppoeBox,
+			E('div', { class: 'nm-info-strip' }, `当前状态：${w.proto || '—'}，${w.up ? '已连接' : '未连接'}${w.has_password ? '，已保存 PPPoE 密码' : ''}。密码不会在页面或 API 中返回。`),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', {
+					class: 'btn cbi-button-action important',
+					click: async () => {
+						hideDialogError(errorNode);
+						this.startBusy('应用 WAN 配置');
+						try {
+							const proto = protoSel.value;
+							let res = await callUpdateWan(
+								w.name, this.data.revision, proto,
+								proto === 'static' ? ipInput.value.trim() : '',
+								proto === 'static' ? gwInput.value.trim() : '',
+								proto === 'static' ? dnsInput.value.trim() : '',
+								proto === 'pppoe' ? userInput.value.trim() : '',
+								proto === 'pppoe' ? passInput.value : ''
+							);
+
+							if (!res || res.ok !== true) {
+								this.stopBusy();
+								showDialogError(errorNode, res?.error || '应用 WAN 配置失败，请检查输入');
+								ui.showModal('修改 WAN 配置', body);
+								return;
+							}
+
+							this.stopBusy();
+							this.notice = '';
+							this.error = '';
+							this.timedOut = false;
+							await this.refresh();
+						}
+						catch (e) {
+							this.stopBusy();
+							this.error = e.message || String(e);
+							await this.refresh();
+						}
+					}
+				}, '应用并等待确认')
+			])
+		]);
+
+		ui.showModal('修改 WAN 配置', body);
 	},
 
 	confirmTask: async function(id) {

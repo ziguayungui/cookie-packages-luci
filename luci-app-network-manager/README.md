@@ -4,14 +4,15 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r2
+- `luci-app-network-manager` 0.1.0-r3
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
 ## Page (first slice)
 
 - Overview cards: 主网络 (`lan`), 3 WAN interfaces, physical ports; shows current bridge members and SSIDs bound to the main network.
-- Read-only WAN table: protocol, device, up state, IPv4 addresses, gateway, DNS.
+- WAN table: protocol, device, up state, IPv4 addresses, gateway, DNS, and **编辑** on editable IPv4 WANs (`wan`/`wan2`); `wan6` (dhcpv6) is read-only.
+- **修改 WAN 配置** dialog: DHCP / static IPv4 (CIDR, gateway, DNS) / PPPoE (username + password); password is write-only; same pending confirmation/rollback banner.
 - Read-only port table: link/carrier, speed, owner network and bridge.
 - **修改主网络** dialog:
   - IPv4 CIDR (router address), DHCP start/end address, DHCP lease;
@@ -25,7 +26,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 ## API ACL
 
 Read: `network.manager.status`, `network.manager.overview`  
-Write: `network.manager.update_lan`, `network.manager.confirm`, `network.manager.rollback`
+Write: `network.manager.update_lan`, `network.manager.update_wan`, `network.manager.confirm`, `network.manager.rollback`
 
 ## Verification
 
@@ -35,3 +36,8 @@ Write: `network.manager.update_lan`, `network.manager.confirm`, `network.manager
 - Screenshots from the target are stored in the project workspace as `nm-ui-overview.png`, `nm-ui-edit-final.png`, `nm-ui-pending.png`, `nm-ui-confirmed.png`.
 
 Known limitations mirror the backend: only main LAN static IPv4 + DHCP pool/lease is editable in this slice; WAN/VLAN/guest-IoT/firewall remain read-only or future work; external edits during a pending window are not revalidated by the worker.
+
+
+## WAN addition (0.1.0-r3)
+
+WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog switches between DHCP, static IPv4 and PPPoE fields and uses the same persistent countdown banner. PPPoE passwords are write-only; stored password is shown only as `has_password`, blank password keeps the existing one. WAN confirm removes pending state after finalization and refreshes in place without redirect. Verified through real UI static apply → pending banner (`WAN wan ...`) → confirm. API/UCI matched; unconfirmed PPPoE auto-rolled back. Original config restored and device rebooted.

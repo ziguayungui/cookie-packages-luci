@@ -13,6 +13,7 @@
 			"ubus": {
 				"network.manager": [
 					"update_lan",
+					"update_wan",
 					"confirm",
 					"rollback"
 				]
