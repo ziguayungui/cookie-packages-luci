@@ -247,6 +247,18 @@ return view.extend({
 		dom.content(this.root.querySelector('.wm-body'), this.content());
 	},
 
+	interfaceCount: function(radioName) {
+		return (this.data?.interfaces || []).filter(it => it.device === radioName).length;
+	},
+
+	radioApLimit: function(radio) {
+		return (this.data?.caps?.[radio.name]?.max_ap_interfaces) ?? 16;
+	},
+
+	canAddInterface: function() {
+		return (this.data?.radios || []).some(r => this.interfaceCount(r.name) < this.radioApLimit(r));
+	},
+
 	content: function() {
 		const data = this.data || { status: {}, radios: [], interfaces: [], networks: [], caps: {} };
 		const status = data.status || {};
@@ -294,7 +306,8 @@ return view.extend({
 					E('h3', {}, 'Wi-Fi 接口'),
 					E('button', {
 						class: 'btn cbi-button cbi-button-add',
-						disabled: task ? 'disabled' : null,
+						disabled: (task || !this.canAddInterface()) ? 'disabled' : null,
+						title: !this.canAddInterface() ? '所有 Radio 均已达到接口数量上限' : null,
 						click: () => this.openInterfaceDialog(null)
 					}, '新建 Wi-Fi 接口')
 				]),
@@ -349,7 +362,7 @@ return view.extend({
 			E('div', { class: 'wm-grid2' }, [
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '硬件'), E('div', { class: 'v' }, info.hardware?.name || '未知') ]),
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '信道（配置 / 实际）'), E('div', { class: 'v' }, `${channelDisplay(r.channel)} / ${actualChannel ?? '—'}`) ]),
-				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '接口数量'), E('div', { class: 'v' }, String((r.interfaces || []).length)) ]),
+				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, 'SSID / 接口数量'), E('div', { class: 'v' }, `${(r.interfaces || []).length} / ${caps.max_ap_interfaces ?? 16}`) ]),
 				E('div', { class: 'wm-kv' }, [ E('div', { class: 'k' }, '当前功率 / 地区码'), E('div', { class: 'v' }, `${info.txpower ?? '—'} dBm / ${info.country || '—'}`) ])
 			]),
 			E('div', { class: 'wm-muted' }, caps.ok
@@ -776,12 +789,29 @@ return view.extend({
 			const n = this.data.networks.find(x => x.name === currentNetwork);
 			if (n) eligible.unshift(n);
 		}
-		let defaultDevice = existing?.device || (this.data.radios.find(r => !r.disabled)?.name) || this.data.radios[0]?.name || '';
+		let defaultDevice = existing?.device;
+
+		if (!defaultDevice) {
+			defaultDevice = this.data.radios.find(r => !r.disabled && this.interfaceCount(r.name) < this.radioApLimit(r))?.name
+				|| this.data.radios.find(r => this.interfaceCount(r.name) < this.radioApLimit(r))?.name
+				|| this.data.radios[0]?.name || '';
+		}
+
 		let defaultNetwork = currentNetwork || (eligible.find(n => n.name === 'lan')?.name) || eligible[0]?.name || '';
 		let defaultEnc = existing?.encryption || 'psk2';
 
-		const deviceSel = E('select', { class: 'cbi-input-select' }, this.data.radios.map(r =>
-			optionEl(r.name, radioLabel(this.data, r.name), r.name === defaultDevice)));
+		const deviceSel = E('select', { class: 'cbi-input-select' }, this.data.radios.map(r => {
+			const count = this.interfaceCount(r.name);
+			const limit = this.radioApLimit(r);
+			const full = count >= limit;
+			const isCurrent = existing?.device === r.name;
+
+			return E('option', {
+				value: r.name,
+				selected: r.name === defaultDevice ? 'selected' : null,
+				disabled: full && !isCurrent ? 'disabled' : null
+			}, `${radioLabel(this.data, r.name)} · ${count}/${limit}${full ? '（已满）' : ''}`);
+		}));
 		const ssidInput = E('input', { type: 'text', class: 'cbi-input-text', value: existing?.ssid || '', maxlength: '32', autocomplete: 'off' });
 		const networkSel = E('select', { class: 'cbi-input-select' }, eligible.map(n =>
 			optionEl(n.name, `${n.name}（${n.proto || '—'} / ${n.device || '无设备'}）`, n.name === defaultNetwork)));
@@ -800,7 +830,7 @@ return view.extend({
 				E('div', {}, isEdit ? '留空密码表示保持原密码不变。' : '新接口只允许关联已有且判定可用的 Network。'),
 				E('div', {}, '应用后需要在倒计时内确认保留，否则自动回滚。')
 			]),
-			field('所属 Radio', deviceSel),
+			field('所属 Radio', deviceSel, `每个 Radio 最多配置 ${this.data.caps?.[defaultDevice]?.max_ap_interfaces ?? 16} 个 Wi-Fi Interface（含禁用）；达到上限后需先删除不需要的 SSID。`),
 			field('Wi-Fi 名称（SSID）', ssidInput, '1–32 字节，支持中文。'),
 			field('关联 Network', networkSel, '仅列出 allow 的 Network。'),
 			field('加密方式', encSel),

@@ -22,6 +22,7 @@ The Radio dialog now exposes:
 - **国家/地区** — country code + name from `iwinfo countrylist`; changes are post-verified; explicit country affects DFS and available power;
 - **启停** — disable/enable the Radio.
 - **扫描信道** button on each Radio card — scans neighbors, shows candidate channels ranked by weighted overlap/signal score, nearby APs, and a recommended channel that can be adopted into the edit form.
+- **Each Radio card shows `SSID / 接口数量 N / 16`**. The new-interface dialog shows each Radio as `current/limit`; a full Radio (`16/16（已满）`) is disabled for new/moved interfaces, defaults to a Radio with room, and the “新建 Wi-Fi 接口” button is disabled when both Radios are full. Limit comes from `capabilities.max_ap_interfaces` (wiphy query, fallback16) and includes disabled interfaces.
 
 DFS warning text appears when a DFS channel or 160 MHz width is selected. The default `00 · 驱动默认（世界）` option is only shown when no country is explicitly configured; it cannot be set back from an explicit country in the UI.
 
@@ -29,4 +30,4 @@ The frontend sends the explicit `mode` + `width` API fields instead of a raw `ht
 
 The page validates SSID byte length/control characters and password range/ASCII before submitting, shows server/conflict errors inside the current dialog, uses explicit modal-scoped styles (desktop two-column grid, mobile stacked full-width controls), and shows a single server-time confirmation banner after applying configuration. Confirmation or rollback is recorded and the task clears.
 
-Version `0.1.0-r12` contains mode/width/auto-channel plus TX power, country, DFS warning, and scan/recommendation UI and was verified on the FiberHome ARM lab unit in the existing LuCI session (pre-reboot test state; final world-default after reboot). The earlier standalone Admin One UI (`wifi-manager-ui`) is discontinued and preserved on branch `archive/admin-one-ui-r29` of `cookie-packages`.
+Version `0.1.0-r13` adds the per-Radio 16-interface indicator/enforcement UI. The mode/width/auto-channel, TX power, country, DFS warning and scan/recommendation UI from `0.1.0-r12` were verified on the FiberHome ARM lab unit in the existing LuCI session (pre-reboot test state; final world-default after reboot). The earlier standalone Admin One UI (`wifi-manager-ui`) is discontinued and preserved on branch `archive/admin-one-ui-r29` of `cookie-packages`.
