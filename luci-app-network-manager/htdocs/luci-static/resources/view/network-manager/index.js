@@ -1,0 +1,503 @@
+'use strict';
+
+'require view';
+'require rpc';
+'require ui';
+'require dom';
+
+const callOverview = rpc.declare({ object: 'network.manager', method: 'overview' });
+const callUpdateLan = rpc.declare({
+	object: 'network.manager', method: 'update_lan',
+	params: ['base_revision', 'ipaddr', 'dhcp_start', 'dhcp_end', 'leasetime']
+});
+const callConfirm = rpc.declare({
+	object: 'network.manager', method: 'confirm', params: ['task']
+});
+const callRollback = rpc.declare({
+	object: 'network.manager', method: 'rollback', params: ['task']
+});
+
+const STYLE = [
+	'.nm-page .nm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}',
+	'.nm-page .nm-head h2{margin:0}',
+	'.nm-page .nm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:18px}',
+	'.nm-page .nm-card{border:1px solid rgba(127,127,127,.25);border-radius:8px;padding:16px;background:var(--background-color-high,#fff)}',
+	'.nm-page .nm-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}',
+	'.nm-page .nm-title{font-size:18px;font-weight:700}',
+	'.nm-page .nm-muted{opacity:.7;font-size:13px}',
+	'.nm-page .nm-badge{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600}',
+	'.nm-page .nm-badge.ok{background:#d1fae5;color:#065f46}',
+	'.nm-page .nm-badge.off{background:#e5e7eb;color:#374151}',
+	'.nm-page .nm-badge.err{background:#fee2e2;color:#991b1b}',
+	'.nm-page .nm-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}',
+	'.nm-page .nm-kv{background:rgba(127,127,127,.08);border-radius:6px;padding:8px 10px}',
+	'.nm-page .nm-kv .k{font-size:12px;opacity:.62}',
+	'.nm-page .nm-kv .v{font-weight:600;margin-top:2px;word-break:break-word}',
+	'.nm-page .nm-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}',
+	'.nm-page .nm-stat{border:1px solid rgba(127,127,127,.22);border-radius:8px;padding:12px 14px}',
+	'.nm-page .nm-stat b{font-size:22px;display:block}',
+	'.nm-page .nm-task{border:1px solid #f59e0b;background:rgba(245,158,11,.13);border-radius:10px;padding:16px;margin-bottom:18px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}',
+	'.nm-page .nm-task-title{font-weight:700;font-size:15px}',
+	'.nm-page .nm-task-desc{font-size:13px;line-height:1.55;margin-top:3px}',
+	'.nm-page .nm-countdown{font-variant-numeric:tabular-nums;font-weight:700;font-size:16px}',
+	'.nm-page .nm-actions{display:flex;gap:6px;flex-wrap:wrap}',
+	'.nm-page .nm-table-wrap{overflow-x:auto}',
+	'.nm-page table.nm-table{width:100%;border-collapse:collapse}',
+	'.nm-page table.nm-table th,.nm-page table.nm-table td{padding:9px 10px;text-align:left;border-bottom:1px solid rgba(127,127,127,.2);vertical-align:middle}',
+	'.nm-page table.nm-table th{font-size:12px;opacity:.7;text-transform:uppercase}',
+	'.nm-page .nm-sub{font-size:12px;opacity:.6;margin-top:2px}',
+	'.nm-page .nm-note{font-size:12px;opacity:.68;margin-top:10px}',
+	'.nm-modal{font-size:14px;line-height:1.5}',
+	'.nm-modal .nm-modal-intro{margin:0 0 18px;padding:11px 13px;border-radius:8px;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.18);font-size:13px;line-height:1.55}',
+	'.nm-modal .nm-field{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 20px;align-items:start;margin:0 0 15px}',
+	'.nm-modal .nm-field-label{font-weight:600;padding-top:9px;line-height:1.35}',
+	'.nm-modal .nm-field-control{min-width:0}',
+	'.nm-modal input[type=text],.nm-modal input[type=password],.nm-modal select{width:100%;box-sizing:border-box;min-height:38px;margin:0;padding:8px 10px;border:1px solid rgba(100,116,139,.38);border-radius:6px;background:var(--background-color-high,#fff);color:inherit;font:inherit;line-height:1.4;box-shadow:none}',
+	'.nm-modal input[type=text]:focus,.nm-modal input[type=password]:focus,.nm-modal select:focus{outline:2px solid rgba(59,130,246,.22);border-color:#3b82f6}',
+	'.nm-modal .nm-field-help{margin-top:5px;font-size:12px;line-height:1.45;opacity:.68}',
+	'.nm-modal .nm-info-strip{margin:2px 0 0;padding:9px 11px;border-radius:6px;background:rgba(127,127,127,.08);font-size:12px;line-height:1.5;opacity:.82}',
+	'.nm-modal .nm-dialog-error{margin:14px 0 0;padding:10px 12px;border:1px solid #fecaca;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.5}',
+	'.nm-modal .nm-warning{margin:0 0 15px;padding:10px 12px;border:1px solid #fcd34d;border-radius:6px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.5}',
+	'.nm-modal .nm-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid rgba(100,116,139,.18)}',
+	'@media(max-width:720px){.nm-page .nm-summary{grid-template-columns:1fr}.nm-modal .nm-field{grid-template-columns:1fr;gap:5px}.nm-modal .nm-field-label{padding-top:0}.nm-modal .nm-modal-actions{flex-direction:column-reverse}.nm-modal .nm-modal-actions .btn{width:100%;min-height:38px}}'
+].join('\n');
+
+const LEASE_OPTIONS = [
+	[ '30m', '30 分钟' ], [ '1h', '1 小时' ], [ '6h', '6 小时' ], [ '12h', '12 小时' ],
+	[ '1d', '1 天' ], [ '7d', '7 天' ], [ 'infinite', '永久' ]
+];
+
+function optionEl(value, label, selected) {
+	return E('option', { value: value, selected: selected ? 'selected' : null }, label);
+}
+
+function field(title, input, help) {
+	return E('div', { class: 'nm-field' }, [
+		E('label', { class: 'nm-field-label' }, title),
+		E('div', { class: 'nm-field-control' }, [
+			input,
+			help ? E('div', { class: 'nm-field-help' }, help) : null
+		])
+	]);
+}
+
+function showDialogError(node, message) {
+	node.textContent = message || '操作失败，请检查输入';
+	node.style.display = 'block';
+}
+
+function hideDialogError(node) {
+	node.textContent = '';
+	node.style.display = 'none';
+}
+
+function hostPort(host) {
+	return host || '—';
+}
+
+return view.extend({
+	load: async function() {
+		return await this.fetchData();
+	},
+
+	fetchData: async function() {
+		try {
+			return await callOverview();
+		}
+		catch (e) {
+			return { ok: false, error: e.message || String(e), task: null };
+		}
+	},
+
+	render: function(data) {
+		this.data = data;
+		this.notice = '';
+		this.error = '';
+		this.loading = false;
+		this.refreshing = false;
+		this.timedOut = false;
+		this.root = E('div', { class: 'nm-page' }, [
+			E('style', { type: 'text/css' }, STYLE),
+			E('div', { class: 'nm-body' })
+		]);
+		this.paint();
+		this.timer = window.setInterval(() => this.tick(), 1000);
+		return this.root;
+	},
+
+	paint: function() {
+		dom.content(this.root.querySelector('.nm-body'), this.content());
+	},
+
+	content: function() {
+		const data = this.data || { ok: false, task: null, networks: [], wan: [], ports: [] };
+		const task = data.task || null;
+		const networks = data.networks || [];
+		const wan = data.wan || [];
+		const ports = (data.ports || []).filter(p => !p.internal);
+		const wanUp = wan.filter(w => w.up).length;
+		const portsUp = ports.filter(p => p.carrier).length;
+
+		if (!data.ok) {
+			return [
+				E('style', { type: 'text/css' }, STYLE),
+				E('div', { class: 'nm-head' }, [
+					E('div', {}, E('h2', {}, 'Network Manager')),
+					E('button', { class: 'btn cbi-button cbi-button-action', click: () => this.refresh() }, '刷新')
+				]),
+				E('div', { class: 'alert-message error' }, data.error || '无法读取网络概览')
+			];
+		}
+
+		return [
+			E('div', { class: 'nm-head' }, [
+				E('div', {}, [
+					E('h2', {}, 'Network Manager'),
+					E('div', { class: 'nm-muted' }, '独立网络管理模块：查看主网络、WAN 和端口；可以安全地修改主网络的 LAN 地址与 DHCP 范围。')
+				]),
+				E('button', {
+					class: 'btn cbi-button cbi-button-action',
+					disabled: (this.loading || this.refreshing) ? 'disabled' : null,
+					click: () => this.refresh()
+				}, '刷新')
+			]),
+			this.notice ? E('div', { class: 'alert-message success' }, this.notice) : null,
+			this.error ? E('div', { class: 'alert-message error' }, this.error) : null,
+			!data.runtime_ok ? E('div', { class: 'alert-message warning' }, [
+				E('strong', {}, '网络运行状态不可用：'),
+				data.runtime_error || 'network.interface dump 没有返回数据'
+			]) : null,
+			task ? this.renderTask(task) : null,
+			E('div', { class: 'nm-summary' }, [
+				E('div', { class: 'nm-stat' }, [ E('b', {}, String(networks.length)), '本地网络' ]),
+				E('div', { class: 'nm-stat' }, [ E('b', {}, `${wanUp} / ${wan.length}`), '已连接 WAN' ]),
+				E('div', { class: 'nm-stat' }, [ E('b', {}, `${portsUp} / ${ports.length}`), '已连接端口' ])
+			]),
+			E('div', { class: 'cbi-section' }, [
+				E('div', { class: 'nm-head' }, [
+					E('h3', {}, '本地网络'),
+					E('div', { class: 'nm-muted' }, '主网络 / 访客 / IoT 的首个切片；目前只开放主网络编辑。')
+				]),
+				E('div', { class: 'nm-grid' }, networks.map(n => this.renderNetwork(n, task))),
+				E('div', { class: 'nm-note' }, '修改主网络会重新加载 network 和 DHCP 服务；其他本地网络和将来创建的访客/IoT 网络会沿用同一网络模型。')
+			]),
+			E('div', { class: 'cbi-section' }, [
+				E('div', { class: 'nm-head' }, [
+					E('h3', {}, '上网 / WAN'),
+					E('div', { class: 'nm-muted' }, '当前只读展示每条 WAN 的配置和运行状态。')
+				]),
+				this.renderWan(wan)
+			]),
+			E('div', { class: 'cbi-section' }, [
+				E('div', { class: 'nm-head' }, [
+					E('h3', {}, '物理端口'),
+					E('div', { class: 'nm-muted' }, '来自 netifd 的真实 link、速率与所属逻辑网络；首版只读。')
+				]),
+				this.renderPorts(ports)
+			]),
+			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。WAN、VLAN、防火墙和访客/IoT 网络编排会在后续切片中接入。')
+		];
+	},
+
+	renderTask: function(task) {
+		const remain = task.remaining != null ? task.remaining : Math.max(0, (task.deadline || 0) - Math.floor(Date.now() / 1000));
+		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
+		const pending = task.phase === 'pending_confirm';
+		const confirmed = task.phase === 'confirmed';
+		const title = pending ? '新网络配置已生效，请确认保留' : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
+		let desc;
+
+		if (pending) {
+			desc = [
+				'剩余 ', E('span', { class: 'nm-countdown' }, String(remain)), ' 秒。',
+				task.new_host && task.old_host && task.new_host !== task.old_host
+					? `旧地址 ${hostPort(task.old_host)} 仅在试用期内保留；新地址 ${hostPort(task.new_host)} 现在已可用。`
+					: '',
+				' 未确认或点击立即回滚会恢复修改前的配置。'
+			];
+		}
+		else if (confirmed)
+			desc = '配置已确认，临时管理地址正在清理。若 LAN 地址已改变，请按页面提示切换到新地址并重新登录。';
+		else
+			desc = '请刷新页面查看当前状态。';
+
+		return E('div', { class: 'nm-task' }, [
+			E('div', {}, [
+				E('strong', { class: 'nm-task-title' }, title),
+				E('div', { class: 'nm-task-desc' }, desc)
+			]),
+			pending ? E('div', { class: 'nm-actions' }, [
+				E('button', { class: 'btn cbi-button cbi-button-apply important', click: () => this.confirmTask(task.id) }, '确认保留'),
+				E('button', { class: 'btn cbi-button cbi-button-reset', click: () => this.rollbackTask(task.id) }, '立即回滚')
+			]) : null
+		]);
+	},
+
+	renderNetwork: function(n, task) {
+		const dhcp = n.dhcp || {};
+		const ssids = (n.ssids || []).map(s => s.ssid || '（隐藏）');
+		const state = n.up ? '已连接' : '未运行';
+		const badge = n.up ? 'ok' : 'err';
+		const children = [
+			E('div', { class: 'nm-card-head' }, [
+				E('div', {}, [
+					E('div', { class: 'nm-title' }, n.title || n.name),
+					E('div', { class: 'nm-muted' }, `${n.name} · ${n.zone || '无 zone'} · ${n.proto || '未知协议'}`)
+				]),
+				E('span', { class: 'nm-badge ' + badge }, n.editable ? state : state + ' · 只读')
+			]),
+			E('div', { class: 'nm-grid2' }, [
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '路由器地址'), E('div', { class: 'v' }, n.ipaddr || '—') ]),
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '接口 / 设备'), E('div', { class: 'v' }, `${n.name} → ${n.device || '—'}`) ]),
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCP 地址池'), E('div', { class: 'v' }, dhcp.start_addr ? `${dhcp.start_addr} – ${dhcp.end_addr}` : '—') ]),
+				E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DHCP 租期 / 地址数'), E('div', { class: 'v' }, `${dhcp.leasetime || '—'} / ${dhcp.limit ?? '—'}`) ])
+			]),
+			E('div', { class: 'nm-muted' }, ssids.length ? `绑定的 SSID：${ssids.join('、')}` : '没有 Wi-Fi SSID 绑定此网络。'),
+			(n.runtime_ipv4 && n.runtime_ipv4.length) ? E('div', { class: 'nm-muted' }, `运行时地址：${n.runtime_ipv4.join('、')}`) : null,
+			(n.bridge_members && n.bridge_members.length) ? E('div', { class: 'nm-muted' }, `Bridge 成员：${n.bridge_members.join('、')}`) : null
+		];
+
+		if (n.editable) {
+			children.push(E('div', { class: 'nm-actions', style: 'margin-top:10px' }, [
+				E('button', {
+					class: 'btn cbi-button cbi-button-edit',
+					disabled: task ? 'disabled' : null,
+					click: () => this.openLanDialog(n)
+				}, '修改主网络')
+			]));
+		}
+
+		return E('div', { class: 'nm-card' }, children);
+	},
+
+	renderWan: function(wan) {
+		if (!wan.length)
+			return E('p', { class: 'nm-muted' }, '没有 WAN 接口。');
+
+		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, '接口'), E('th', {}, '协议'), E('th', {}, '设备'), E('th', {}, '状态'),
+				E('th', {}, '地址'), E('th', {}, '网关'), E('th', {}, 'DNS')
+			])),
+			E('tbody', {}, wan.map(w => E('tr', {}, [
+				E('td', {}, [ E('strong', {}, w.name), w.zone ? E('div', { class: 'nm-sub' }, `zone ${w.zone}`) : null ]),
+				E('td', {}, w.proto || '—'),
+				E('td', {}, w.device || '—'),
+				E('td', {}, E('span', { class: 'nm-badge ' + (w.up ? 'ok' : 'off') }, w.up ? '已连接' : '未连接')),
+				E('td', {}, (w.ipv4 || []).join(', ') || '—'),
+				E('td', {}, w.gateway || '—'),
+				E('td', {}, (w.dns || []).join(', ') || '—')
+			])))
+		]));
+	},
+
+	renderPorts: function(ports) {
+		if (!ports.length)
+			return E('p', { class: 'nm-muted' }, '没有可显示的物理端口。');
+
+		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, '端口'), E('th', {}, '类型'), E('th', {}, '链路'),
+				E('th', {}, '协商速率'), E('th', {}, '所属网络'), E('th', {}, 'Bridge')
+			])),
+			E('tbody', {}, ports.map(p => E('tr', {}, [
+				E('td', {}, E('strong', {}, p.name)),
+				E('td', {}, p.devtype || '—'),
+				E('td', {}, E('span', { class: 'nm-badge ' + (p.carrier ? 'ok' : 'off') }, p.carrier ? '已连接' : (p.up ? '未插线' : '未启用'))),
+				E('td', {}, p.speed || '—'),
+				E('td', {}, p.owner || '未归属'),
+				E('td', {}, p.bridge || '—')
+			])))
+		]));
+	},
+
+	startBusy: function(label) {
+		this.loading = true;
+		ui.showModal(label, [ E('p', { class: 'spinner' }, '正在应用并验证网络状态…') ]);
+	},
+
+	stopBusy: function() {
+		this.loading = false;
+		ui.hideModal();
+	},
+
+	refresh: async function() {
+		if (this.refreshing || this.loading)
+			return;
+
+		this.refreshing = true;
+		try {
+			this.data = await this.fetchData();
+			if (this.timedOut && !this.data.task) {
+				this.timedOut = false;
+				this.notice = '确认超时，网络配置已自动回滚到修改前状态。';
+				this.error = '';
+			}
+			this.paint();
+		}
+		catch (e) {
+			this.error = e.message || String(e);
+			this.paint();
+		}
+		finally {
+			this.refreshing = false;
+		}
+	},
+
+	openLanDialog: function(n) {
+		const ipInput = E('input', { type: 'text', value: n.ipaddr || '', spellcheck: 'false', autocomplete: 'off' });
+		const startInput = E('input', { type: 'text', value: n.dhcp?.start_addr || '', spellcheck: 'false', autocomplete: 'off' });
+		const endInput = E('input', { type: 'text', value: n.dhcp?.end_addr || '', spellcheck: 'false', autocomplete: 'off' });
+		const leaseValue = n.dhcp?.leasetime || '12h';
+		let leases = LEASE_OPTIONS.slice();
+
+		if (!leases.some(x => x[0] === leaseValue))
+			leases.push([ leaseValue, leaseValue ]);
+
+		const leaseSel = E('select', { class: 'cbi-input-select' }, leases.map(x => optionEl(x[0], x[1], x[0] === leaseValue)));
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, [
+				E('div', {}, '修改主网络会重新加载 network 和 DHCP，已连接设备可能短暂中断。'),
+				E('div', {}, '高风险变更采用持久试用：未在倒计时内确认，即使 rpcd 重启或设备重启也会恢复旧配置。')
+			]),
+			E('div', { class: 'nm-warning' }, [
+				E('strong', {}, 'LAN 地址变更的注意事项：'),
+				' 旧地址会作为临时管理地址保留到确认/超时；确认后旧地址移除，新地址立即生效。',
+				' 如果修改了 LAN 地址，确认后请按页面提示转到新地址并重新登录 LuCI。',
+				' 默认等待 120 秒；超时会自动回滚。'
+			]),
+			field('路由器地址', ipInput, 'IPv4 CIDR，例如 192.168.105.1/24。仅支持 RFC1918 私有地址，前缀 8–29。'),
+			field('DHCP 起始地址', startInput, '第一个可分配的地址；必须在新 LAN 子网内，且不能包含路由器地址。'),
+			field('DHCP 结束地址', endInput, '最后一个可分配的地址；地址池最多 4096 个地址。'),
+			field('DHCP 租期', leaseSel, '租约到期时间。修改后客户端在下一次续租时生效。'),
+			E('div', { class: 'nm-info-strip' }, `当前配置：${n.ipaddr || '—'}，租期 ${leaseValue}。此版本只修改主网络 lan；不会改动 Wi-Fi、WAN 或防火墙。`),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', {
+					class: 'btn cbi-button-action important',
+					click: async () => {
+						hideDialogError(errorNode);
+						this.startBusy('应用主网络配置');
+						try {
+							let res = await callUpdateLan(this.data.revision, ipInput.value.trim(), startInput.value.trim(), endInput.value.trim(), leaseSel.value);
+
+							if (!res || res.ok !== true) {
+								this.stopBusy();
+								showDialogError(errorNode, res?.error || '应用失败，请检查配置');
+								ui.showModal('修改主网络', body);
+								return;
+							}
+
+							this.stopBusy();
+							this.notice = '';
+							this.error = '';
+							this.timedOut = false;
+							await this.refresh();
+						}
+						catch (e) {
+							this.stopBusy();
+							this.error = e.message || String(e);
+							await this.refresh();
+						}
+					}
+				}, '应用并等待确认')
+			])
+		]);
+
+		ui.showModal('修改主网络', body);
+	},
+
+	confirmTask: async function(id) {
+		this.startBusy('确认网络配置');
+		try {
+			let res = await callConfirm(id);
+
+			if (!res || res.ok !== true) {
+				this.stopBusy();
+				this.error = res?.error || '确认失败';
+				await this.refresh();
+				return;
+			}
+
+			this.stopBusy();
+			this.error = '';
+			this.timedOut = false;
+			this.notice = '配置已确认保留。';
+			this.data.task = null;
+			this.data.revision = res.revision;
+
+			if (res.needs_final && res.new_host) {
+				let target = window.location.protocol + '//' + res.new_host + window.location.pathname + window.location.search;
+
+				this.notice = `配置已确认保留。LAN 地址已变更为 ${res.new_host}，即将跳转到新地址，请重新登录 LuCI。`;
+				this.paint();
+				window.setTimeout(() => { window.location.href = target; }, 2600);
+			}
+			else {
+				this.paint();
+				window.setTimeout(() => this.refresh(), 1600);
+			}
+		}
+		catch (e) {
+			this.stopBusy();
+			this.error = e.message || String(e);
+			await this.refresh();
+		}
+	},
+
+	rollbackTask: async function(id) {
+		this.startBusy('回滚网络配置');
+		try {
+			let res = await callRollback(id);
+
+			if (!res || res.ok !== true) {
+				this.stopBusy();
+				this.error = res?.error || '回滚失败';
+				await this.refresh();
+				return;
+			}
+
+			this.stopBusy();
+			this.timedOut = false;
+			this.error = '';
+			this.notice = '网络配置已回滚到修改前状态。';
+			await this.refresh();
+		}
+		catch (e) {
+			this.stopBusy();
+			this.error = e.message || String(e);
+			await this.refresh();
+		}
+	},
+
+	tick: function() {
+		if (!this.root || !this.root.isConnected)
+			return;
+
+		const el = this.root.querySelector('.nm-countdown');
+
+		if (!el)
+			return;
+
+		const task = this.data?.task;
+		const anchor = this.taskAnchor;
+
+		if (!task || !anchor || anchor.id !== task.id)
+			return;
+
+		const remain = Math.max(0, anchor.remaining - Math.floor((Date.now() - anchor.at) / 1000));
+		el.textContent = String(remain);
+
+		if (remain === 0 && !this.refreshing && !this.loading) {
+			this.timedOut = true;
+			this.refresh();
+		}
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

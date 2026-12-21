@@ -1,0 +1,37 @@
+# luci-app-network-manager
+
+Standalone LuCI application for the independent `network.manager` backend. It does not depend on or write through `wifi.manager`.
+
+## Package
+
+- `luci-app-network-manager` 0.1.0-r2
+- Depends: `luci-base` + `network-manager` (from `cookie-packages`)
+- Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
+
+## Page (first slice)
+
+- Overview cards: 主网络 (`lan`), 3 WAN interfaces, physical ports; shows current bridge members and SSIDs bound to the main network.
+- Read-only WAN table: protocol, device, up state, IPv4 addresses, gateway, DNS.
+- Read-only port table: link/carrier, speed, owner network and bridge.
+- **修改主网络** dialog:
+  - IPv4 CIDR (router address), DHCP start/end address, DHCP lease;
+  - warning that LAN address changes keep the old address as a temporary management alias until confirmation/timeout;
+  - server errors are shown in-dialog (`invalid_ipaddr`, `invalid_subnet`, `subnet_conflict`, `dhcp_range_conflict`, etc.);
+  - apply success shows a persistent server-time countdown banner with **确认保留** / **立即回滚**;
+  - timeout replaces the banner with a notice that the old configuration was restored;
+  - confirming an IP change shows a notice and redirects to the new LAN address (the origin and LuCI cookie change, so re-login is required); confirming a DHCP-only change refreshes in place.
+- Modal and banner styling is namespaced `nm-*` and independent of the Wi-Fi page.
+
+## API ACL
+
+Read: `network.manager.status`, `network.manager.overview`  
+Write: `network.manager.update_lan`, `network.manager.confirm`, `network.manager.rollback`
+
+## Verification
+
+- Read page and edit dialog opened in the existing LuCI session on the target; no page error except the standard missing favicon/login 403 resource.
+- UI r2 verification (2026-12-21): DHCP pool/lease change applied and pending banner counted down; confirmed; banner disappeared and API saw task null with new lease values; a second change was rolled back through the UI. Rollback notice appears after the helper's reload finishes (allow ~1–2 s).
+- LAN IP change trial/confirm was validated through the backend API and SSH on both addresses; the UI redirect path uses the same `needs_final/new_host` response fields.
+- Screenshots from the target are stored in the project workspace as `nm-ui-overview.png`, `nm-ui-edit-final.png`, `nm-ui-pending.png`, `nm-ui-confirmed.png`.
+
+Known limitations mirror the backend: only main LAN static IPv4 + DHCP pool/lease is editable in this slice; WAN/VLAN/guest-IoT/firewall remain read-only or future work; external edits during a pending window are not revalidated by the worker.

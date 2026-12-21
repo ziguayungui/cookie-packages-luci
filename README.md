@@ -1,12 +1,13 @@
 # OpenWrt LuCI Packages
 
-Reusable LuCI integration packages. `luci-app-wifi-manager` is the primary Wi-Fi management frontend and runs entirely inside LuCI using the shared `wifi.manager` backend.
+Reusable LuCI integration packages. `luci-app-wifi-manager` is the Wi-Fi management frontend; `luci-app-network-manager` is an independent network management frontend. Both run inside LuCI and use separate backends (`wifi.manager` and `network.manager`).
 
 ## Packages
 
 | Package | Purpose |
 | --- | --- |
 | `luci-app-wifi-manager` | Network → Wi-Fi Manager: Radio settings and Wi-Fi interface CRUD inside LuCI, with confirmation and rollback |
+| `luci-app-network-manager` | Network → Network Manager: network overview and main LAN/DHCP editing, with a durable confirm/rollback banner |
 
 Dependency: `luci-base` + `wifi-manager` from `cookie-packages`. It does not depend on the discontinued standalone `wifi-manager-ui`.
 
@@ -31,3 +32,17 @@ The frontend sends the explicit `mode` + `width` API fields instead of a raw `ht
 The page validates SSID byte length/control characters and password range/ASCII before submitting, shows server/conflict errors inside the current dialog, uses explicit modal-scoped styles (desktop two-column grid, mobile stacked full-width controls), and shows a single server-time confirmation banner after applying configuration. Confirmation or rollback is recorded and the task clears.
 
 Version `0.1.0-r13` adds the per-Radio 16-interface indicator/enforcement UI. The mode/width/auto-channel, TX power, country, DFS warning and scan/recommendation UI from `0.1.0-r12` were verified on the FiberHome ARM lab unit in the existing LuCI session (pre-reboot test state; final world-default after reboot). The earlier standalone Admin One UI (`wifi-manager-ui`) is discontinued and preserved on branch `archive/admin-one-ui-r29` of `cookie-packages`.
+
+
+## Network Manager (separate module)
+
+`luci-app-network-manager` is a separate LuCI application and depends only on `luci-base` + `network-manager` from `cookie-packages`. It does not depend on `luci-app-wifi-manager` or `wifi-manager`.
+
+Version `0.1.0-r2` of the current slice adds:
+
+- Network overview: main LAN card, 3 WAN rows, physical ports, bridge members and SSIDs bound to the main network;
+- **修改主网络** dialog: LAN IPv4 CIDR, DHCP start/end, lease;
+- server-time pending banner with **确认保留** / **立即回滚**;
+- self-redirect to the new LAN address after confirming an IP change (requires re-login).
+
+It intentionally contains no Wi-Fi configuration logic. The backend README documents the durable transaction, device verification and known limits (only main LAN static IPv4 + DHCP in this slice).

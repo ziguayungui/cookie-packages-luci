@@ -1,0 +1,13 @@
+{
+	"admin/network/network-manager": {
+		"title": "Network Manager",
+		"order": 91,
+		"action": {
+			"type": "view",
+			"path": "network-manager/index"
+		},
+		"depends": {
+			"acl": [ "luci-app-network-manager" ]
+		}
+	}
+}

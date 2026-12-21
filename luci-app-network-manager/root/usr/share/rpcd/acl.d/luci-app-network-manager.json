@@ -1,0 +1,22 @@
+{
+	"luci-app-network-manager": {
+		"description": "Network Manager inside LuCI",
+		"read": {
+			"ubus": {
+				"network.manager": [
+					"status",
+					"overview"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"network.manager": [
+					"update_lan",
+					"confirm",
+					"rollback"
+				]
+			}
+		}
+	}
+}
