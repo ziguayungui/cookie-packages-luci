@@ -4,7 +4,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r4
+- `luci-app-network-manager` 0.1.0-r7
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
@@ -50,3 +50,14 @@ WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog 
 - 新只读区域 “当前 DHCP 租约”：来自 dnsmasq 租约文件的主机名/IP/MAC/到期时间。
 - Pending banner maps `kind=reservation` to `地址预留 <IP> 新配置已生效`，确认/立即回滚共用同一事务。
 - 真机 UI 验证（2026-12-22）：DHCP 开关/DNS 字段与 reservation add/edit/delete confirm 均通过；API/UCI 与页面回读一致；仅真实客户端取得预留 IP 未实测。
+
+
+## v2 layout and interface management (0.1.0-r7)
+
+- Rebuilt page into a responsive tabbed layout: **本地网络 / WAN 上网 / IPv6 / 网桥与端口**, with quick **编辑主网络** in the header and summary tiles for networks/WAN/ports/bridges/reservations. The old long stacked layout is removed.
+- 本地网络 tab: network cards (including additional static local networks), edit/delete buttons for extra networks, add local network; DHCP reservations and leases remain.
+- 网桥与端口 tab: bridge table (configured ports, runtime members, STP, used_by) with add/edit/delete dialogs; port table.
+- 新增本地网络 dialog: name, bridge device, IPv4 CIDR, DHCP pool/lease, DHCPv4 toggle, DHCP DNS, firewall zone. 新建/编辑网桥 dialog: name, port checkbox grid, STP. Error responses stay in the dialog; success enters the shared pending banner.
+- IPv6 tab: WAN6 read-only status (protocol, device, IPv6 addresses) + LAN IPv6 controls (enable, prefix length, RA, DHCPv6) with save; disabled switch disables dependent inputs. Uses `update_lan_ipv6`.
+- Additional ACL write methods: save_bridge, delete_bridge, save_local_network, delete_local_network, update_lan_ipv6.
+- UI check on target: tabs/dialogs visible, bridge checkbox grid has 7 entries, no page errors. Build/test status: backend offline 87 tests, UI node check passes.

@@ -21,7 +21,8 @@
 					"save_bridge",
 					"delete_bridge",
 					"save_local_network",
-					"delete_local_network"
+					"delete_local_network",
+					"update_lan_ipv6"
 				]
 			}
 		}

@@ -22,6 +22,10 @@ const callDeleteReservation = rpc.declare({
 	object: 'network.manager', method: 'delete_reservation',
 	params: ['section', 'base_revision']
 });
+const callUpdateIpv6 = rpc.declare({
+	object: 'network.manager', method: 'update_lan_ipv6',
+	params: ['base_revision', 'enabled', 'prefix_len', 'ra', 'dhcpv6']
+});
 const callSaveBridge = rpc.declare({
 	object: 'network.manager', method: 'save_bridge',
 	params: ['section', 'base_revision', 'name', 'ports', 'stp']
@@ -227,8 +231,10 @@ return view.extend({
 					]),
 					this.renderPorts(ports)
 				]),
-				E('div', { class: 'nm-note' }, '端口角色/WAN 口切换和端口 VLAN 配置将在后续完善；当前可编辑网桥端口。</div>')
+				E('div', { class: 'nm-note' }, '端口角色/WAN 口切换和端口 VLAN 配置将在后续完善；当前可编辑网桥端口。')
 			];
+		else if (tab === 'ipv6')
+			tabContent = this.renderIpv6Tab(data, task);
 		else
 			tabContent = [
 				E('div', { class: 'nm-panel' }, [
@@ -260,7 +266,7 @@ return view.extend({
 				])
 			];
 
-		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ports', '网桥与端口' ] ];
+		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ipv6', 'IPv6' ], [ 'ports', '网桥与端口' ] ];
 
 		return [
 			E('div', { class: 'nm-head' }, [
@@ -436,6 +442,68 @@ return view.extend({
 				E('td', {}, l.expires ? new Date(l.expires * 1000).toLocaleString() : '—')
 			])))
 		]));
+	},
+
+	renderIpv6Tab: function(data, task) {
+		const lan = data.lan || {};
+		const v6 = lan.ipv6 || {};
+		const wan6 = (data.wan || []).find(w => w.proto == 'dhcpv6' || w.name == 'wan6') || null;
+		const enabledCb = E('input', { type: 'checkbox', checked: v6.enabled !== false ? 'checked' : null });
+		const prefixInput = E('input', { type: 'text', value: String(v6.prefix_len || 60) });
+		const raCb = E('input', { type: 'checkbox', checked: v6.ra !== false ? 'checked' : null });
+		const dhcp6Cb = E('input', { type: 'checkbox', checked: v6.dhcpv6 === true ? 'checked' : null });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const sync = () => {
+			prefixInput.disabled = !enabledCb.checked;
+			raCb.disabled = !enabledCb.checked;
+			dhcp6Cb.disabled = !enabledCb.checked;
+		};
+		enabledCb.addEventListener('change', sync);
+		sync();
+		const form = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '这里控制主网络 lan 的 IPv6 地址分配：前缀委派、Router Advertisement 与有状态 DHCPv6 服务器。上游 WAN6/前缀来源目前只读。'),
+			E('div', { class: 'nm-warning' }, '关闭“启用 IPv6 地址分配”会移除 lan 的 IPv6 前缀（ip6assign）并关闭 RA 和 DHCPv6；只影响 LAN，不会改动 WAN6。'),
+			field('启用 IPv6 地址分配', E('label', { class: 'nm-check' }, [ enabledCb, '允许 lan 从可用前缀分配 IPv6 地址' ]), '关闭后 lan 不再分配 IPv6 地址；已有 IPv6 客户端会失效。'),
+			field('LAN IPv6 前缀长度', prefixInput, '通常为 60 或 64（1–128）。来自 WAN6 或 ULA 前缀。'),
+			field('Router Advertisement (RA)', E('label', { class: 'nm-check' }, [ raCb, '发送 RA，允许 SLAAC 自动配置' ]), '关闭后 IPv6 客户端不能通过 SLAAC 自动获得地址。'),
+			field('DHCPv6 服务器', E('label', { class: 'nm-check' }, [ dhcp6Cb, '启用有状态 DHCPv6 地址分配' ]), '开启后 odhcpd 为客户端分配有状态 IPv6 地址；与 RA 可独立。'),
+			E('div', { class: 'nm-info-strip' }, `当前 LAN IPv6：${(lan.runtime_ipv6 || []).join('、') || '未分配'}；ip6assign ${v6.prefix_len ?? '—'}；RA ${v6.ra === false ? '关闭' : '开启'}；DHCPv6 ${v6.dhcpv6 ? '开启' : '关闭'}。`),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', {
+					class: 'btn cbi-button-action important', disabled: task ? 'disabled' : null,
+					click: async () => {
+						hideDialogError(errorNode);
+						this.loading = true;
+						try {
+							let res = await callUpdateIpv6(this.data.revision, enabledCb.checked ? '1' : '0', prefixInput.value.trim(), raCb.checked ? '1' : '0', dhcp6Cb.checked ? '1' : '0');
+							this.loading = false;
+							if (!res || res.ok !== true) { showDialogError(errorNode, res?.error || '应用 IPv6 配置失败'); return; }
+							this.error = ''; this.notice = ''; this.timedOut = false;
+							await this.refresh();
+						}
+						catch (e) { this.loading = false; showDialogError(errorNode, e.message || String(e)); }
+					}
+				}, '应用 IPv6 配置')
+			])
+		]);
+		const statusRows = [
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'WAN6 协议 / 状态'), E('div', { class: 'v' }, `${wan6?.proto || '—'} / ${wan6 ? (wan6.up ? '已连接' : '未连接') : '—'}`) ]),
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'WAN6 设备'), E('div', { class: 'v' }, wan6?.device || '—') ]),
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'WAN6 IPv6 地址'), E('div', { class: 'v' }, (wan6?.ipv6 || []).join('、') || '—') ]),
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'LAN 运行时 IPv6'), E('div', { class: 'v' }, (lan.runtime_ipv6 || []).join('、') || '未分配') ])
+		];
+
+		return [
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [ E('div', {}, [ E('h3', {}, 'WAN6 / IPv6 状态'), E('div', { class: 'nm-muted' }, 'WAN6 当前只读展示；上游 IPv6 连接由 WAN 页面的 wan6 配置和环境决定。') ]) ]),
+				E('div', { class: 'nm-grid2' }, statusRows)
+			]),
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [ E('div', {}, [ E('h3', {}, 'LAN IPv6 分发'), E('div', { class: 'nm-muted' }, '主网络 lan 的前缀、RA、DHCPv6 开关。') ]) ]),
+				form
+			])
+		];
 	},
 
 	renderBridges: function(bridges, task) {
