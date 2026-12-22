@@ -30,7 +30,10 @@
 					"save_dmz",
 					"save_wan_metric",
 					"clear_conflict",
-					"save_dns"
+					"save_dns",
+					"save_port_role",
+					"save_vlan",
+					"delete_vlan"
 				]
 			}
 		}

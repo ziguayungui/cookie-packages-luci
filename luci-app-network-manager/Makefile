@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-network-manager
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=11
+PKG_RELEASE:=12
 
 LUCI_TITLE:=Network Manager
 LUCI_DESCRIPTION:=Standalone network management inside LuCI

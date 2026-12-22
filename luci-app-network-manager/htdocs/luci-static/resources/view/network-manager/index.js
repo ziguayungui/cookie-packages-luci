@@ -26,6 +26,15 @@ const callUpdateIpv6 = rpc.declare({
 	object: 'network.manager', method: 'update_lan_ipv6',
 	params: ['base_revision', 'enabled', 'prefix_len', 'ra', 'dhcpv6']
 });
+const callSavePortRole = rpc.declare({
+	object: 'network.manager', method: 'save_port_role', params: ['port', 'base_revision', 'role']
+});
+const callSaveVlan = rpc.declare({
+	object: 'network.manager', method: 'save_vlan', params: ['section', 'base_revision', 'name', 'ifname', 'vid']
+});
+const callDeleteVlan = rpc.declare({
+	object: 'network.manager', method: 'delete_vlan', params: ['section', 'base_revision']
+});
 const callSaveDns = rpc.declare({
 	object: 'network.manager', method: 'save_dns',
 	params: ['base_revision', 'mode', 'servers', 'doh_url', 'doh_bootstrap']
@@ -262,7 +271,14 @@ return view.extend({
 					]),
 					this.renderPorts(ports)
 				]),
-				E('div', { class: 'nm-note' }, '端口角色/WAN 口切换和端口 VLAN 配置将在后续完善；当前可编辑网桥端口。')
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, [ E('h3', {}, 'VLAN 子接口'), E('div', { class: 'nm-muted' }, '在未分配的物理端口上创建 802.1Q VLAN 设备，之后可在“新建本地网络”中选择它。') ]),
+						E('button', { class: 'btn cbi-button cbi-button-add', disabled: task ? 'disabled' : null, click: () => this.openVlanDialog(null) }, '新建 VLAN')
+					]),
+					this.renderVlans(data.vlans || [], task)
+				]),
+				E('div', { class: 'nm-note' }, '端口角色可把端口接入主 LAN 网桥、创建独立 DHCP WAN（nmw_<port>，metric 30），或释放为未分配；释放被普通接口占用的端口会被拒绝。')
 			];
 		else if (tab === 'ipv6')
 			tabContent = this.renderIpv6Tab(data, task);
@@ -359,7 +375,7 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : task.kind === 'wan_priority' ? `WAN 优先级 ${task.target || ''}` : task.kind === 'dns' ? `DNS ${task.target || ''}` : '网络';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : task.kind === 'wan_priority' ? `WAN 优先级 ${task.target || ''}` : task.kind === 'dns' ? `DNS ${task.target || ''}` : task.kind === 'port_role' ? `端口角色 ${task.target || ''}` : task.kind === 'vlan' ? `VLAN ${task.target || ''}` : '网络';
 		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
@@ -875,17 +891,111 @@ return view.extend({
 		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
 			E('thead', {}, E('tr', {}, [
 				E('th', {}, '端口'), E('th', {}, '类型'), E('th', {}, '链路'),
-				E('th', {}, '协商速率'), E('th', {}, '所属网络'), E('th', {}, 'Bridge')
+				E('th', {}, '协商速率'), E('th', {}, '角色'), E('th', {}, '所属网络'), E('th', {}, 'Bridge'), E('th', {}, '操作')
 			])),
 			E('tbody', {}, ports.map(p => E('tr', {}, [
 				E('td', {}, E('strong', {}, p.name)),
 				E('td', {}, p.devtype || '—'),
 				E('td', {}, E('span', { class: 'nm-badge ' + (p.carrier ? 'ok' : 'off') }, p.carrier ? '已连接' : (p.up ? '未插线' : '未启用'))),
 				E('td', {}, p.speed || '—'),
+				E('td', {}, E('span', { class: 'nm-badge ' + (p.role === 'wan' ? 'err' : p.role === 'lan' ? 'ok' : 'off') }, p.role === 'wan' ? 'WAN' : p.role === 'lan' ? 'LAN' : p.role === 'other' ? '其他' : '未分配')),
 				E('td', {}, p.owner || '未归属'),
-				E('td', {}, p.bridge || '—')
+				E('td', {}, p.bridge || '—'),
+				E('td', {}, E('button', { class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null, click: () => this.openPortRoleDialog(p) }, '设置角色'))
 			])))
 		]));
+	},
+
+	renderVlans: function(vlans, task) {
+		if (!vlans.length)
+			return E('p', { class: 'nm-muted' }, '还没有 VLAN 子接口。');
+		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+			E('thead', {}, E('tr', {}, [ E('th', {}, 'VLAN 设备'), E('th', {}, '底层端口'), E('th', {}, 'VLAN ID'), E('th', {}, '使用接口'), E('th', {}, '操作') ])),
+			E('tbody', {}, vlans.map(v => E('tr', {}, [
+				E('td', {}, [ E('strong', {}, v.name), E('div', { class: 'nm-sub' }, v.section) ]),
+				E('td', {}, v.ifname || '—'), E('td', {}, String(v.vid ?? '—')),
+				E('td', {}, (v.used_by || []).join(', ') || '—'),
+				E('td', {}, E('div', { class: 'nm-actions' }, [
+					E('button', { class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null, click: () => this.openVlanDialog(v) }, '编辑'),
+					E('button', { class: 'btn cbi-button cbi-button-remove', disabled: task ? 'disabled' : null, click: () => this.deleteVlan(v) }, '删除')
+				]))
+			])))
+		]));
+	},
+
+	openPortRoleDialog: function(port) {
+		const roleSel = E('select', { class: 'cbi-input-select' }, [
+			optionEl('lan', 'LAN：加入主网络 br-lan 网桥', port.role === 'lan'),
+			optionEl('wan', 'WAN：移出网桥并创建独立 DHCP WAN 接口', port.role === 'wan'),
+			optionEl('unassigned', '未分配：移出网桥/删除自动 WAN 接口', port.role === 'unassigned' || port.role === 'other')
+		]);
+		roleSel.value = port.role === 'other' ? 'unassigned' : (port.role || 'unassigned');
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `端口 ${port.name} 当前角色：${port.role === 'wan' ? 'WAN' : port.role === 'lan' ? 'LAN' : port.role === 'other' ? '其他区域' : '未分配'}；当前归属 ${port.owner || '—'}，网桥 ${port.bridge || '—'}。`),
+			E('div', { class: 'nm-warning' }, '切换端口角色会立刻影响该端口上的连通性：WAN 模式会创建 nmw_<端口>（proto dhcp、zone wan、metric 30）；切回 LAN/未分配时会删除这种自动 WAN 接口。被普通接口直接占用的端口、或网桥最后一个端口会被拒绝。保存后需确认。'),
+			field('目标角色', roleSel),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-action important', click: async () => {
+					hideDialogError(errorNode); this.startBusy('更改端口角色');
+					try {
+						let res = await callSavePortRole(port.name, this.data.revision, roleSel.value);
+						if (!res || res.ok !== true) { this.stopBusy(); showDialogError(errorNode, res?.error || '设置端口角色失败'); ui.showModal(`端口角色 · ${port.name}`, body); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '保存并等待确认')
+			])
+		]);
+		ui.showModal(`端口角色 · ${port.name}`, body);
+	},
+
+	openVlanDialog: function(existing) {
+		const nameInput = E('input', { type: 'text', value: existing?.name || '', placeholder: '例如 lan6.20', disabled: existing ? 'disabled' : null });
+		const physical = (this.data.ports || []).filter(p => !p.internal);
+		const portSel = E('select', { class: 'cbi-input-select' }, physical.map(p => optionEl(p.name, `${p.name}${p.bridge ? ' · 网桥 ' + p.bridge : p.owner ? ' · 接口 ' + p.owner : ' · 未分配'}`, p.name === existing?.ifname)));
+		if (existing) portSel.value = existing.ifname;
+		const vidInput = E('input', { type: 'text', value: existing ? String(existing.vid ?? '') : '', placeholder: '1–4094' });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '创建 802.1Q VLAN 子接口（UCI device type 8021q）。底层物理端口必须已从网桥/接口释放；创建后可在“本地网络 → 新建本地网络”的网桥/设备下拉里选择它。'),
+			E('div', { class: 'nm-warning' }, '它不是网桥端口 VLAN filtering 配置，而是基于物理端口的 VLAN 子接口；需要交换机对端按 802.1Q tag 配合。保存后需确认。'),
+			field('VLAN 设备名', nameInput, 'UCI 设备名，创建后不可改，例如 lan6.20 或 vlan20。'),
+			field('底层物理端口', portSel, '必须未被网桥或其他接口使用。'),
+			field('VLAN ID', vidInput, '1–4094。'),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-action important', click: async () => {
+					hideDialogError(errorNode); this.startBusy('保存 VLAN 子接口');
+					try {
+						let res = await callSaveVlan(existing?.section || '', this.data.revision, nameInput.value.trim(), portSel.value, vidInput.value.trim());
+						if (!res || res.ok !== true) { this.stopBusy(); showDialogError(errorNode, res?.error || '保存 VLAN 失败'); ui.showModal(existing ? '编辑 VLAN 子接口' : '新建 VLAN 子接口', body); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '保存并等待确认')
+			])
+		]);
+		ui.showModal(existing ? '编辑 VLAN 子接口' : '新建 VLAN 子接口', body);
+	},
+
+	deleteVlan: function(v) {
+		const body = E('div', { class: 'nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `要删除 VLAN 子接口 ${v.name}（${v.ifname} / VLAN ${v.vid}）吗？仍被接口使用时后端会拒绝。`),
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-remove important', click: async () => {
+					this.startBusy('删除 VLAN 子接口');
+					try {
+						let res = await callDeleteVlan(v.section, this.data.revision);
+						if (!res || res.ok !== true) { this.stopBusy(); this.error = res?.error || '删除 VLAN 失败'; await this.refresh(); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '删除 VLAN')
+			])
+		]);
+		ui.showModal('删除 VLAN 子接口', body);
 	},
 
 	startBusy: function(label) {
@@ -991,9 +1101,12 @@ return view.extend({
 
 	openLocalNetworkDialog: function(existing) {
 		const nameInput = E('input', { type: 'text', value: existing?.name || '', placeholder: '例如 net2', disabled: existing ? 'disabled' : null });
-		const bridges = (this.data.bridges || []);
-		let defaultDev = existing?.device || (bridges.find(b => (b.used_by || []).length === 0)?.name) || bridges[0]?.name || '';
-		const deviceSel = E('select', { class: 'cbi-input-select' }, bridges.map(b => optionEl(b.name, b.name, b.name === defaultDev)));
+		const deviceObjs = [];
+		for (const b of (this.data.bridges || [])) deviceObjs.push({ name: b.name, used: (b.used_by || []).length > 0, label: `${b.name} · 网桥` });
+		for (const v of (this.data.vlans || [])) deviceObjs.push({ name: v.name, used: (v.used_by || []).length > 0, label: `${v.name} · VLAN ${v.vid} on ${v.ifname}` });
+		let defaultDev = existing?.device || (deviceObjs.find(d => !d.used)?.name) || deviceObjs[0]?.name || '';
+		const deviceSel = E('select', { class: 'cbi-input-select' }, deviceObjs.map(d => optionEl(d.name, d.label, d.name === defaultDev)));
+		if (existing?.device) deviceSel.value = existing.device;
 		const ipInput = E('input', { type: 'text', value: existing?.ipaddr || '', placeholder: '例如 192.168.120.1/24' });
 		const startInput = E('input', { type: 'text', value: existing?.dhcp?.start_addr || '', placeholder: '例如 192.168.120.100' });
 		const endInput = E('input', { type: 'text', value: existing?.dhcp?.end_addr || '', placeholder: '例如 192.168.120.199' });
