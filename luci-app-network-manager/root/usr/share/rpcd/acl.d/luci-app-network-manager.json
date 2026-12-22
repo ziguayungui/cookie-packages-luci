@@ -27,7 +27,8 @@
 					"delete_firewall_zone",
 					"save_redirect",
 					"delete_redirect",
-					"save_dmz"
+					"save_dmz",
+					"save_wan_metric"
 				]
 			}
 		}

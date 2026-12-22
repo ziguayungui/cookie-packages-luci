@@ -26,6 +26,10 @@ const callUpdateIpv6 = rpc.declare({
 	object: 'network.manager', method: 'update_lan_ipv6',
 	params: ['base_revision', 'enabled', 'prefix_len', 'ra', 'dhcpv6']
 });
+const callSaveWanMetric = rpc.declare({
+	object: 'network.manager', method: 'save_wan_metric',
+	params: ['name', 'base_revision', 'metric']
+});
 const callSaveFirewallZone = rpc.declare({
 	object: 'network.manager', method: 'save_firewall_zone',
 	params: ['section', 'base_revision', 'name', 'networks', 'input', 'output', 'forward', 'masq', 'mtu_fix', 'allow_wan']
@@ -341,7 +345,7 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : '网络';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : task.kind === 'wan_priority' ? `WAN 优先级 ${task.target || ''}` : '网络';
 		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
@@ -759,17 +763,23 @@ return view.extend({
 			])),
 			E('tbody', {}, wan.map(w => E('tr', {}, [
 				E('td', {}, [ E('strong', {}, w.name), w.zone ? E('div', { class: 'nm-sub' }, `zone ${w.zone}`) : null ]),
-				E('td', {}, w.proto || '—'),
+				E('td', {}, [ w.proto || '—', E('div', { class: 'nm-sub' }, w.metric != null ? `metric ${w.metric}` : 'metric 默认') ]),
 				E('td', {}, w.device || '—'),
 				E('td', {}, E('span', { class: 'nm-badge ' + (w.up ? 'ok' : 'off') }, w.up ? '已连接' : '未连接')),
 				E('td', {}, (w.ipv4 || []).join(', ') || '—'),
 				E('td', {}, w.gateway || '—'),
 				E('td', {}, (w.dns || []).join(', ') || '—'),
-				E('td', {}, w.editable ? E('button', {
-					class: 'btn cbi-button cbi-button-edit',
-					disabled: task ? 'disabled' : null,
-					click: () => this.openWanDialog(w)
-				}, '编辑') : E('span', { class: 'nm-muted' }, '只读'))
+				E('td', {}, E('div', { class: 'nm-actions' }, [
+					w.editable ? E('button', {
+						class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
+						click: () => this.openWanDialog(w)
+					}, '编辑') : null,
+					w.zone === 'wan' ? E('button', {
+						class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null,
+						click: () => this.openWanPriorityDialog(w)
+					}, '路由优先级') : null,
+					!w.editable && w.zone !== 'wan' ? E('span', { class: 'nm-muted' }, '只读') : null
+				]))
 			])))
 		]));
 	},
@@ -1106,6 +1116,37 @@ return view.extend({
 			])
 		]);
 		ui.showModal('删除地址预留', body);
+	},
+
+	openWanPriorityDialog: function(w) {
+		const metricInput = E('input', { type: 'text', value: w.metric != null ? String(w.metric) : '', placeholder: '留空表示默认（不设置 metric）' });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '多个 WAN 同时提供默认路由时，netifd 使用接口 metric 决定优先级：数值越小越优先。主 WAN 故障时，内核可退到次优 WAN 路由。'),
+			E('div', { class: 'nm-warning' }, '这里只设置默认路由优先级，不实现 mwan3 的流量分流/负载均衡；修改会在 reload 后影响默认路由来源，保存后需确认。'),
+			E('div', { class: 'nm-info-strip' }, `WAN ${w.name} · ${w.proto || '—'} · 当前 metric ${w.metric != null ? w.metric : '默认'} · 网关 ${w.gateway || '—'}`),
+			field('路由 metric（1–65535）', metricInput, '越小越优先，例如主 WAN 设置 10，备用 WAN 设置 20；留空表示删除 metric（回到默认）。'),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', {
+					class: 'btn cbi-button-action important',
+					click: async () => {
+						hideDialogError(errorNode);
+						this.startBusy('保存 WAN 路由优先级');
+						try {
+							let res = await callSaveWanMetric(w.name, this.data.revision, metricInput.value.trim());
+							if (!res || res.ok !== true) {
+								this.stopBusy(); showDialogError(errorNode, res?.error || '保存 WAN 优先级失败');
+								ui.showModal(`WAN 路由优先级 · ${w.name}`, body); return;
+							}
+							this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+						} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+					}
+				}, '保存并等待确认')
+			])
+		]);
+		ui.showModal(`WAN 路由优先级 · ${w.name}`, body);
 	},
 
 	openWanDialog: function(w) {
