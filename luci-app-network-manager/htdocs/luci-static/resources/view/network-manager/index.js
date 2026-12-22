@@ -22,6 +22,22 @@ const callDeleteReservation = rpc.declare({
 	object: 'network.manager', method: 'delete_reservation',
 	params: ['section', 'base_revision']
 });
+const callSaveBridge = rpc.declare({
+	object: 'network.manager', method: 'save_bridge',
+	params: ['section', 'base_revision', 'name', 'ports', 'stp']
+});
+const callDeleteBridge = rpc.declare({
+	object: 'network.manager', method: 'delete_bridge',
+	params: ['section', 'base_revision']
+});
+const callSaveLocalNetwork = rpc.declare({
+	object: 'network.manager', method: 'save_local_network',
+	params: ['section', 'base_revision', 'name', 'device', 'ipaddr', 'dhcp_start', 'dhcp_end', 'leasetime', 'dhcp_enabled', 'dns', 'dns_changed', 'zone']
+});
+const callDeleteLocalNetwork = rpc.declare({
+	object: 'network.manager', method: 'delete_local_network',
+	params: ['section', 'base_revision']
+});
 const callConfirm = rpc.declare({
 	object: 'network.manager', method: 'confirm', params: ['task']
 });
@@ -32,6 +48,20 @@ const callRollback = rpc.declare({
 const STYLE = [
 	'.nm-page .nm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}',
 	'.nm-page .nm-head h2{margin:0}',
+	'.nm-page .nm-hero{border:1px solid rgba(127,127,127,.20);border-radius:12px;padding:18px 20px;background:linear-gradient(135deg,rgba(59,130,246,.08),rgba(59,130,246,.015));margin-bottom:14px}',
+	'.nm-page .nm-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid rgba(127,127,127,.22);margin:14px 0 18px}',
+	'.nm-page .nm-tab{appearance:none;border:0;border-bottom:3px solid transparent;background:transparent;color:inherit;padding:10px 18px;font:inherit;font-weight:600;white-space:nowrap;cursor:pointer;opacity:.68}',
+	'.nm-page .nm-tab:hover{opacity:1;background:rgba(127,127,127,.06)}',
+	'.nm-page .nm-tab.active{opacity:1;border-bottom-color:#2563eb;color:#2563eb}',
+	'.nm-page .nm-tab:disabled{opacity:.35;cursor:not-allowed}',
+	'.nm-page .nm-panel{border:1px solid rgba(127,127,127,.22);border-radius:10px;padding:16px 18px;background:var(--background-color-high,#fff);margin-bottom:18px}',
+	'.nm-page .nm-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}',
+	'.nm-page .nm-panel-head h3{margin:0 0 3px}',
+	'.nm-page .nm-port-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px 12px;padding-top:6px}',
+	'.nm-page .nm-port-grid label{display:flex;align-items:center;gap:7px;margin:0;font-weight:500;cursor:pointer}',
+	'.nm-page .nm-port-grid label.disabled{opacity:.5;cursor:not-allowed}',
+	'.nm-page .nm-port-grid input{width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none;accent-color:#2563eb}',
+	'.nm-page .nm-quick-actions{display:flex;gap:8px;flex-wrap:wrap}',
 	'.nm-page .nm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:18px}',
 	'.nm-page .nm-card{border:1px solid rgba(127,127,127,.25);border-radius:8px;padding:16px;background:var(--background-color-high,#fff)}',
 	'.nm-page .nm-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}',
@@ -45,7 +75,8 @@ const STYLE = [
 	'.nm-page .nm-kv{background:rgba(127,127,127,.08);border-radius:6px;padding:8px 10px}',
 	'.nm-page .nm-kv .k{font-size:12px;opacity:.62}',
 	'.nm-page .nm-kv .v{font-weight:600;margin-top:2px;word-break:break-word}',
-	'.nm-page .nm-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}',
+	'.nm-page{max-width:1180px;margin:0 auto}',
+	'.nm-page .nm-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}',
 	'.nm-page .nm-stat{border:1px solid rgba(127,127,127,.22);border-radius:8px;padding:12px 14px}',
 	'.nm-page .nm-stat b{font-size:22px;display:block}',
 	'.nm-page .nm-task{border:1px solid #f59e0b;background:rgba(245,158,11,.13);border-radius:10px;padding:16px;margin-bottom:18px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}',
@@ -130,6 +161,7 @@ return view.extend({
 		this.loading = false;
 		this.refreshing = false;
 		this.timedOut = false;
+		this.activeTab = 'local';
 		this.root = E('div', { class: 'nm-page' }, [
 			E('style', { type: 'text/css' }, STYLE),
 			E('div', { class: 'nm-body' })
@@ -144,13 +176,8 @@ return view.extend({
 	},
 
 	content: function() {
-		const data = this.data || { ok: false, task: null, networks: [], wan: [], ports: [] };
+		const data = this.data || { ok: false, task: null, networks: [], wan: [], ports: [], bridges: [], zones: [] };
 		const task = data.task || null;
-		const networks = data.networks || [];
-		const wan = data.wan || [];
-		const ports = (data.ports || []).filter(p => !p.internal);
-		const wanUp = wan.filter(w => w.up).length;
-		const portsUp = ports.filter(p => p.carrier).length;
 
 		if (!data.ok) {
 			return [
@@ -163,73 +190,122 @@ return view.extend({
 			];
 		}
 
+		const networks = data.networks || [];
+		const wan = data.wan || [];
+		const ports = (data.ports || []).filter(p => !p.internal);
+		const bridges = data.bridges || [];
+		const wanUp = wan.filter(w => w.up).length;
+		const portsUp = ports.filter(p => p.carrier).length;
+		const tab = this.activeTab || 'local';
+		let tabContent;
+
+		if (tab === 'wan')
+			tabContent = [
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, [ E('h3', {}, 'WAN 上网'), E('div', { class: 'nm-muted' }, '支持 DHCP / 静态 IPv4 / PPPoE；wan6 目前只读。') ])
+					]),
+					this.renderWan(wan, task)
+				]),
+				E('div', { class: 'nm-note' }, 'IPv6 / RA / DHCPv6 与上游 DNS/DoH 配置将在后续完善。')
+			];
+		else if (tab === 'ports')
+			tabContent = [
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, [ E('h3', {}, '网桥'), E('div', { class: 'nm-muted' }, '给本地网络提供二层设备；端口必须未被 WAN 接口占用。') ]),
+						E('button', {
+							class: 'btn cbi-button cbi-button-add', disabled: task ? 'disabled' : null,
+							click: () => this.openBridgeDialog(null)
+						}, '新建网桥')
+					]),
+					this.renderBridges(bridges, task)
+				]),
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, [ E('h3', {}, '物理端口'), E('div', { class: 'nm-muted' }, '来自 netifd 的真实 link、速率、所属接口和网桥。') ])
+					]),
+					this.renderPorts(ports)
+				]),
+				E('div', { class: 'nm-note' }, '端口角色/WAN 口切换和端口 VLAN 配置将在后续完善；当前可编辑网桥端口。</div>')
+			];
+		else
+			tabContent = [
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, [ E('h3', {}, '本地网络'), E('div', { class: 'nm-muted' }, '主网络可直接编辑；额外静态本地网络使用独立编辑入口。') ]),
+						E('button', {
+							class: 'btn cbi-button cbi-button-add', disabled: task ? 'disabled' : null,
+							click: () => this.openLocalNetworkDialog(null)
+						}, '新建本地网络')
+					]),
+					E('div', { class: 'nm-grid' }, networks.map(n => this.renderNetwork(n, task)))
+				]),
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, E('h3', {}, 'DHCP 地址预留')),
+						E('button', {
+							class: 'btn cbi-button cbi-button-add', disabled: task ? 'disabled' : null,
+							click: () => this.openReservationDialog(null)
+						}, '添加地址预留')
+					]),
+					this.renderReservations(data.reservations || [], task),
+					E('div', { class: 'nm-note' }, '预留地址通过 DHCP 固定分配给指定 MAC；客户端重新连接或续租后生效。')
+				]),
+				E('div', { class: 'nm-panel' }, [
+					E('div', { class: 'nm-panel-head' }, [
+						E('div', {}, [ E('h3', {}, '当前 DHCP 租约'), E('div', { class: 'nm-muted' }, '来自 dnsmasq 租约文件，只读。') ])
+					]),
+					this.renderLeases(data.leases || [])
+				])
+			];
+
+		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ports', '网桥与端口' ] ];
+
 		return [
 			E('div', { class: 'nm-head' }, [
 				E('div', {}, [
 					E('h2', {}, 'Network Manager'),
-					E('div', { class: 'nm-muted' }, '独立网络管理模块：查看主网络、WAN 和端口；可以安全地修改主网络的 LAN 地址与 DHCP 范围。')
+					E('div', { class: 'nm-muted' }, '独立的网络管理模块：管理本地网络、WAN、DHCP、网桥与端口。')
 				]),
-				E('button', {
-					class: 'btn cbi-button cbi-button-action',
-					disabled: (this.loading || this.refreshing) ? 'disabled' : null,
-					click: () => this.refresh()
-				}, '刷新')
+				E('div', { class: 'nm-quick-actions' }, [
+					(data.lan && data.lan.editable) ? E('button', {
+						class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
+						click: () => this.openLanDialog(data.lan)
+					}, '编辑主网络') : null,
+					E('button', {
+						class: 'btn cbi-button cbi-button-action', disabled: (this.loading || this.refreshing) ? 'disabled' : null,
+						click: () => this.refresh()
+					}, '刷新')
+				])
 			]),
 			this.notice ? E('div', { class: 'alert-message success' }, this.notice) : null,
 			this.error ? E('div', { class: 'alert-message error' }, this.error) : null,
 			!data.runtime_ok ? E('div', { class: 'alert-message warning' }, [
-				E('strong', {}, '网络运行状态不可用：'),
-				data.runtime_error || 'network.interface dump 没有返回数据'
+				E('strong', {}, '网络运行状态不可用：'), data.runtime_error || 'network.interface dump 没有返回数据'
 			]) : null,
 			task ? this.renderTask(task) : null,
 			E('div', { class: 'nm-summary' }, [
 				E('div', { class: 'nm-stat' }, [ E('b', {}, String(networks.length)), '本地网络' ]),
 				E('div', { class: 'nm-stat' }, [ E('b', {}, `${wanUp} / ${wan.length}`), '已连接 WAN' ]),
-				E('div', { class: 'nm-stat' }, [ E('b', {}, `${portsUp} / ${ports.length}`), '已连接端口' ])
+				E('div', { class: 'nm-stat' }, [ E('b', {}, `${portsUp} / ${ports.length}`), '已连接端口' ]),
+				E('div', { class: 'nm-stat' }, [ E('b', {}, String(bridges.length)), '网桥' ]),
+				E('div', { class: 'nm-stat' }, [ E('b', {}, String((data.reservations || []).length)), '地址预留' ])
 			]),
-			E('div', { class: 'cbi-section' }, [
-				E('div', { class: 'nm-head' }, [
-					E('h3', {}, '本地网络'),
-					E('div', { class: 'nm-muted' }, '当前开放主网络与 DHCP 设置；访客/IoT 暂不做。')
-				]),
-				E('div', { class: 'nm-grid' }, networks.map(n => this.renderNetwork(n, task))),
-				E('div', { class: 'nm-note' }, '修改主网络会重新加载 network 和 DHCP 服务；其他本地网络和将来创建的访客/IoT 网络会沿用同一网络模型。')
-			]),
-			E('div', { class: 'cbi-section' }, [
-				E('div', { class: 'nm-head' }, [
-					E('h3', {}, 'DHCP 地址预留'),
-					E('button', {
-						class: 'btn cbi-button cbi-button-add',
-						disabled: task ? 'disabled' : null,
-						click: () => this.openReservationDialog(null)
-					}, '添加地址预留')
-				]),
-				this.renderReservations(data.reservations || [], task),
-				E('div', { class: 'nm-note' }, '预留地址通过 DHCP 固定分配给指定 MAC；客户端重新连接或续租后生效。地址必须位于主网络子网内，且不能与现有预留重复。')
-			]),
-			E('div', { class: 'cbi-section' }, [
-				E('div', { class: 'nm-head' }, [
-					E('h3', {}, '当前 DHCP 租约'),
-					E('div', { class: 'nm-muted' }, '来自 dnsmasq 的当前动态租约（只读）。')
-				]),
-				this.renderLeases(data.leases || [])
-			]),
-			E('div', { class: 'cbi-section' }, [
-				E('div', { class: 'nm-head' }, [
-					E('h3', {}, '上网 / WAN'),
-					E('div', { class: 'nm-muted' }, '支持 DHCP / 静态 IPv4 / PPPoE；wan6 仅只读。')
-				]),
-				this.renderWan(wan, task)
-			]),
-			E('div', { class: 'cbi-section' }, [
-				E('div', { class: 'nm-head' }, [
-					E('h3', {}, '物理端口'),
-					E('div', { class: 'nm-muted' }, '来自 netifd 的真实 link、速率与所属逻辑网络；首版只读。')
-				]),
-				this.renderPorts(ports)
-			]),
-			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。访客/IoT 暂不做；VLAN、端口角色、IPv6、防火墙等会在后续切片中接入。')
+			E('div', { class: 'nm-tabs', role: 'tablist' }, tabs.map(t => E('button', {
+				class: 'nm-tab' + (tab === t[0] ? ' active' : ''),
+				role: 'tab',
+				'aria-selected': tab === t[0] ? 'true' : 'false',
+				click: () => this.switchTab(t[0])
+			}, t[1]))),
+			E('div', { class: 'nm-tab-content', role: 'tabpanel' }, tabContent),
+			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。访客/IoT 暂不做；IPv6、端口角色/VLAN、防火墙与转发、DNS/DoH 等仍在完善。')
 		];
+	},
+
+	switchTab: function(tab) {
+		this.activeTab = tab;
+		this.paint();
 	},
 
 	renderTask: function(task) {
@@ -237,7 +313,7 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : '网络';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : '网络';
 		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
@@ -294,13 +370,26 @@ return view.extend({
 		];
 
 		if (n.editable) {
-			children.push(E('div', { class: 'nm-actions', style: 'margin-top:10px' }, [
-				E('button', {
-					class: 'btn cbi-button cbi-button-edit',
-					disabled: task ? 'disabled' : null,
+			let actions = [];
+
+			if (n.primary) {
+				actions.push(E('button', {
+					class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
 					click: () => this.openLanDialog(n)
-				}, '修改主网络')
-			]));
+				}, '编辑主网络'));
+			}
+			else {
+				actions.push(E('button', {
+					class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
+					click: () => this.openLocalNetworkDialog(n)
+				}, '编辑'));
+				actions.push(E('button', {
+					class: 'btn cbi-button cbi-button-remove', disabled: task ? 'disabled' : null,
+					click: () => this.deleteLocalNetwork(n)
+				}, '删除'));
+			}
+
+			children.push(E('div', { class: 'nm-actions', style: 'margin-top:10px' }, actions));
 		}
 
 		return E('div', { class: 'nm-card' }, children);
@@ -345,6 +434,28 @@ return view.extend({
 				E('td', {}, l.ip || '—'),
 				E('td', {}, l.mac || '—'),
 				E('td', {}, l.expires ? new Date(l.expires * 1000).toLocaleString() : '—')
+			])))
+		]));
+	},
+
+	renderBridges: function(bridges, task) {
+		if (!bridges.length)
+			return E('p', { class: 'nm-muted' }, '还没有网桥。');
+
+		return E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, '网桥'), E('th', {}, '配置端口'), E('th', {}, '运行成员'), E('th', {}, 'STP'), E('th', {}, '使用接口'), E('th', {}, '操作')
+			])),
+			E('tbody', {}, bridges.map(b => E('tr', {}, [
+				E('td', {}, [ E('strong', {}, b.name), E('div', { class: 'nm-sub' }, b.section) ]),
+				E('td', {}, (b.ports || []).join(', ') || '—'),
+				E('td', {}, (b.runtime_members || []).join(', ') || '—'),
+				E('td', {}, b.stp ? '开启' : '关闭'),
+				E('td', {}, (b.used_by || []).join(', ') || '未使用'),
+				E('td', {}, E('div', { class: 'nm-actions' }, [
+					E('button', { class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null, click: () => this.openBridgeDialog(b) }, '编辑'),
+					E('button', { class: 'btn cbi-button cbi-button-remove', disabled: task ? 'disabled' : null, click: () => this.deleteBridge(b) }, '删除')
+				]))
 			])))
 		]));
 	},
@@ -426,6 +537,141 @@ return view.extend({
 		finally {
 			this.refreshing = false;
 		}
+	},
+
+	openBridgeDialog: function(existing) {
+		const nameInput = E('input', { type: 'text', value: existing?.name || '', placeholder: '例如 br-extra', disabled: existing ? 'disabled' : null });
+		const stpCb = E('input', { type: 'checkbox', checked: existing?.stp ? 'checked' : null });
+		const br = existing || null;
+		const ports = (this.data.ports || []).filter(p => !p.internal);
+		const portBoxes = [];
+		const portGrid = E('div', { class: 'nm-port-grid' }, ports.map(p => {
+			const checked = br != null && (br.ports || []).includes(p.name);
+			const usedOther = p.bridge && (!br || p.bridge !== br.name);
+			const usedInterface = p.owner && (!br || p.owner !== (br.used_by || [])[0]) && !p.bridge;
+			const disabled = usedOther || (usedInterface && !checked);
+			const cb = E('input', { type: 'checkbox', checked: checked ? 'checked' : null, disabled: disabled ? 'disabled' : null, value: p.name });
+			if (checked && !disabled) cb.checked = true;
+			portBoxes.push(cb);
+			return E('label', { class: disabled ? 'disabled' : null, title: usedOther ? `已被网桥 ${p.bridge} 使用` : usedInterface ? `已被接口 ${p.owner} 使用` : '' }, [ cb, p.name ]);
+		}));
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '网桥用于把物理端口聚合后提供给本地网络使用。保存后需要确认；未确认会自动回滚。已有接口使用的网桥不能删除。'),
+			field('网桥名称', nameInput, '名称创建后不可改，建议 br- 前缀，例如 br-extra。'),
+			field('端口', portGrid, '只能选择未被其他网桥/WAN 接口占用的物理端口。若端口已被 br-lan 使用，请先编辑 br-lan 释放。'),
+			field('STP', E('label', { class: 'nm-check' }, [ stpCb, '启用生成树协议（一般家庭网络保持关闭）' ])),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', {
+					class: 'btn cbi-button-action important',
+					click: async () => {
+						hideDialogError(errorNode);
+						let chosen = portBoxes.filter(c => c.checked).map(c => c.value);
+						this.startBusy('保存网桥配置');
+						try {
+							let res = await callSaveBridge(existing?.section || '', this.data.revision, nameInput.value.trim(), chosen.join(','), stpCb.checked ? '1' : '0');
+							if (!res || res.ok !== true) {
+								this.stopBusy();
+								showDialogError(errorNode, res?.error || '保存网桥失败');
+								ui.showModal(existing ? '编辑网桥' : '新建网桥', body);
+								return;
+							}
+							this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false;
+							await this.refresh();
+						}
+						catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+					}
+				}, '保存并等待确认')
+			])
+		]);
+		ui.showModal(existing ? '编辑网桥' : '新建网桥', body);
+	},
+
+	deleteBridge: function(b) {
+		const body = E('div', { class: 'nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `要删除网桥 ${b.name} 吗？${(b.used_by || []).length ? '它仍被接口使用，需先解除。' : ''}`),
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-remove important', click: async () => {
+					this.startBusy('删除网桥');
+					try {
+						let res = await callDeleteBridge(b.section, this.data.revision);
+						if (!res || res.ok !== true) { this.stopBusy(); this.error = res?.error || '删除网桥失败'; await this.refresh(); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '删除网桥')
+			])
+		]);
+		ui.showModal('删除网桥', body);
+	},
+
+	openLocalNetworkDialog: function(existing) {
+		const nameInput = E('input', { type: 'text', value: existing?.name || '', placeholder: '例如 net2', disabled: existing ? 'disabled' : null });
+		const bridges = (this.data.bridges || []);
+		let defaultDev = existing?.device || (bridges.find(b => (b.used_by || []).length === 0)?.name) || bridges[0]?.name || '';
+		const deviceSel = E('select', { class: 'cbi-input-select' }, bridges.map(b => optionEl(b.name, b.name, b.name === defaultDev)));
+		const ipInput = E('input', { type: 'text', value: existing?.ipaddr || '', placeholder: '例如 192.168.120.1/24' });
+		const startInput = E('input', { type: 'text', value: existing?.dhcp?.start_addr || '', placeholder: '例如 192.168.120.100' });
+		const endInput = E('input', { type: 'text', value: existing?.dhcp?.end_addr || '', placeholder: '例如 192.168.120.199' });
+		let leaseOptions = LEASE_OPTIONS.slice();
+		const leaseValue = existing?.dhcp?.leasetime || '12h';
+		if (!leaseOptions.some(x => x[0] === leaseValue)) leaseOptions.push([ leaseValue, leaseValue ]);
+		const leaseSel = E('select', { class: 'cbi-input-select' }, leaseOptions.map(x => optionEl(x[0], x[1], x[0] === leaseValue)));
+		const dhcpCb = E('input', { type: 'checkbox', checked: existing ? (existing.dhcp && existing.dhcp.enabled === false ? null : 'checked') : 'checked' });
+		const dnsInput = E('input', { type: 'text', value: (existing?.dhcp?.dns || []).join(', ') });
+		const zoneOpts = [ optionEl('', '不加入防火墙区域', (existing?.zone || '') === '') ];
+		for (const z of (this.data.zones || [])) zoneOpts.push(optionEl(z.name, z.name, z.name === (existing?.zone || '')));
+		const zoneSel = E('select', { class: 'cbi-input-select' }, zoneOpts);
+		if (!existing && (this.data.zones || []).some(z => z.name === 'lan')) zoneSel.value = 'lan';
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '额外本地网络是独立静态子网；需先选择网桥，且该网桥不能被其他接口使用。保存需要确认。'),
+			E('div', { class: 'nm-warning' }, '这是额外本地网络，不是访客/IoT 模板；不会自动创建隔离策略。防火墙区域决定其访问范围，请按需选择。'),
+			field('接口名称', nameInput, 'UCI interface 名称，创建后不可修改。'),
+			field('网桥设备', deviceSel, '接口使用的二层网桥；一个网桥只能给一个接口使用。'),
+			field('路由器 IPv4 地址', ipInput, 'CIDR，RFC1918，前缀 8–29，不能与现有子网重叠。'),
+			field('DHCP 起始地址', startInput, '位于子网内的静态地址池起点，不能包含路由器地址。'),
+			field('DHCP 结束地址', endInput, '地址池终点。'),
+			field('DHCP 租期', leaseSel, '租约到期时间。'),
+			field('DHCPv4 服务器', E('label', { class: 'nm-check' }, [ dhcpCb, '启用 DHCPv4 地址分配' ])),
+			field('DHCP 下发的 DNS', dnsInput, '可选，留空表示路由器自身；多个用逗号/空格分隔，仅 IPv4。'),
+			field('防火墙区域', zoneSel, '新接口会加入所选 zone；选择“不加入”则不会被防火墙放行。'),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-action important', click: async () => {
+					hideDialogError(errorNode);
+					this.startBusy('保存本地网络接口');
+					try {
+						let res = await callSaveLocalNetwork(existing?.section || '', this.data.revision, nameInput.value.trim(), deviceSel.value, ipInput.value.trim(), startInput.value.trim(), endInput.value.trim(), leaseSel.value, dhcpCb.checked ? '1' : '0', dnsInput.value.trim(), true, zoneSel.value);
+						if (!res || res.ok !== true) { this.stopBusy(); showDialogError(errorNode, res?.error || '保存本地网络失败'); ui.showModal(existing ? '编辑本地网络' : '新建本地网络', body); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '保存并等待确认')
+			])
+		]);
+		ui.showModal(existing ? '编辑本地网络' : '新建本地网络', body);
+	},
+
+	deleteLocalNetwork: function(n) {
+		const body = E('div', { class: 'nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `要删除本地网络接口 ${n.name} 吗？会删除其 DHCP 配置并移出防火墙区域；被 Wi-Fi 使用时必须先在 Wi-Fi 页面解除绑定。`),
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-remove important', click: async () => {
+					this.startBusy('删除本地网络接口');
+					try {
+						let res = await callDeleteLocalNetwork(n.name, this.data.revision);
+						if (!res || res.ok !== true) { this.stopBusy(); this.error = res?.error || '删除本地网络失败'; await this.refresh(); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '删除本地网络')
+			])
+		]);
+		ui.showModal('删除本地网络', body);
 	},
 
 	openLanDialog: function(n) {

@@ -17,7 +17,11 @@
 					"confirm",
 					"rollback",
 					"save_reservation",
-					"delete_reservation"
+					"delete_reservation",
+					"save_bridge",
+					"delete_bridge",
+					"save_local_network",
+					"delete_local_network"
 				]
 			}
 		}
