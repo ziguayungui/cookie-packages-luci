@@ -26,6 +26,9 @@ const callUpdateIpv6 = rpc.declare({
 	object: 'network.manager', method: 'update_lan_ipv6',
 	params: ['base_revision', 'enabled', 'prefix_len', 'ra', 'dhcpv6']
 });
+const callClearConflict = rpc.declare({
+	object: 'network.manager', method: 'clear_conflict', params: []
+});
 const callSaveWanMetric = rpc.declare({
 	object: 'network.manager', method: 'save_wan_metric',
 	params: ['name', 'base_revision', 'metric']
@@ -317,6 +320,11 @@ return view.extend({
 				E('strong', {}, '网络运行状态不可用：'), data.runtime_error || 'network.interface dump 没有返回数据'
 			]) : null,
 			task ? this.renderTask(task) : null,
+			data.conflict ? E('div', { class: 'alert-message warning' }, [
+				E('strong', {}, '检测到外部配置修改：'),
+				`在${data.conflict.kind || '网络'}事务的${data.conflict.phase || '窗口'}阶段，配置被其他操作修改。系统保留了外部修改，没有用旧快照覆盖。`,
+				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'margin-left:8px', click: async () => { await callClearConflict(); await this.refresh(); } }, '已了解')
+			]) : null,
 			E('div', { class: 'nm-summary' }, [
 				E('div', { class: 'nm-stat' }, [ E('b', {}, String(networks.length)), '本地网络' ]),
 				E('div', { class: 'nm-stat' }, [ E('b', {}, `${wanUp} / ${wan.length}`), '已连接 WAN' ]),

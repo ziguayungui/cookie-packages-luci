@@ -28,7 +28,8 @@
 					"save_redirect",
 					"delete_redirect",
 					"save_dmz",
-					"save_wan_metric"
+					"save_wan_metric",
+					"clear_conflict"
 				]
 			}
 		}
