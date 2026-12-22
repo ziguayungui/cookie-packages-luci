@@ -22,7 +22,12 @@
 					"delete_bridge",
 					"save_local_network",
 					"delete_local_network",
-					"update_lan_ipv6"
+					"update_lan_ipv6",
+					"save_firewall_zone",
+					"delete_firewall_zone",
+					"save_redirect",
+					"delete_redirect",
+					"save_dmz"
 				]
 			}
 		}

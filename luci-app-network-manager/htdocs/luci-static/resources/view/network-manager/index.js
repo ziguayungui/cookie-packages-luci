@@ -26,6 +26,26 @@ const callUpdateIpv6 = rpc.declare({
 	object: 'network.manager', method: 'update_lan_ipv6',
 	params: ['base_revision', 'enabled', 'prefix_len', 'ra', 'dhcpv6']
 });
+const callSaveFirewallZone = rpc.declare({
+	object: 'network.manager', method: 'save_firewall_zone',
+	params: ['section', 'base_revision', 'name', 'networks', 'input', 'output', 'forward', 'masq', 'mtu_fix', 'allow_wan']
+});
+const callDeleteFirewallZone = rpc.declare({
+	object: 'network.manager', method: 'delete_firewall_zone',
+	params: ['section', 'base_revision']
+});
+const callSaveRedirect = rpc.declare({
+	object: 'network.manager', method: 'save_redirect',
+	params: ['section', 'base_revision', 'name', 'proto', 'ext_port', 'dest_ip', 'dest_port', 'enabled']
+});
+const callDeleteRedirect = rpc.declare({
+	object: 'network.manager', method: 'delete_redirect',
+	params: ['section', 'base_revision']
+});
+const callSaveDmz = rpc.declare({
+	object: 'network.manager', method: 'save_dmz',
+	params: ['base_revision', 'enabled', 'dest_ip']
+});
 const callSaveBridge = rpc.declare({
 	object: 'network.manager', method: 'save_bridge',
 	params: ['section', 'base_revision', 'name', 'ports', 'stp']
@@ -235,6 +255,8 @@ return view.extend({
 			];
 		else if (tab === 'ipv6')
 			tabContent = this.renderIpv6Tab(data, task);
+		else if (tab === 'firewall')
+			tabContent = this.renderFirewallTab(data, task);
 		else
 			tabContent = [
 				E('div', { class: 'nm-panel' }, [
@@ -266,7 +288,7 @@ return view.extend({
 				])
 			];
 
-		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ipv6', 'IPv6' ], [ 'ports', '网桥与端口' ] ];
+		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ipv6', 'IPv6' ], [ 'ports', '网桥与端口' ], [ 'firewall', '防火墙' ] ];
 
 		return [
 			E('div', { class: 'nm-head' }, [
@@ -319,7 +341,7 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : '网络';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : '网络';
 		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
@@ -504,6 +526,204 @@ return view.extend({
 				form
 			])
 		];
+	},
+
+	renderFirewallTab: function(data, task) {
+		const fw = data.firewall || { zones: data.zones || [], redirects: [], dmz: { enabled: false, dest_ip: '' } };
+		const zones = fw.zones || [];
+		const redirects = fw.redirects || [];
+		const dmz = fw.dmz || { enabled: false, dest_ip: '' };
+		const zoneRows = zones.map(z => E('tr', {}, [
+			E('td', {}, [ E('strong', {}, z.name), E('div', { class: 'nm-sub' }, z.section) ]),
+			E('td', {}, (z.networks || []).join(', ') || '—'),
+			E('td', {}, `${z.input} / ${z.output} / ${z.forward}`),
+			E('td', {}, [ z.masq ? 'MASQ ' : '', z.mtu_fix ? 'MTU 修复' : '' ].filter(Boolean).join(' ') || '—'),
+			E('td', {}, z.name === 'wan' ? '—' : (z.allow_wan ? '允许' : '不允许')),
+			E('td', {}, E('div', { class: 'nm-actions' }, [
+				E('button', { class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null, click: () => this.openZoneDialog(z) }, '编辑'),
+				(z.name !== 'lan' && z.name !== 'wan') ? E('button', { class: 'btn cbi-button cbi-button-remove', disabled: task ? 'disabled' : null, click: () => this.deleteZone(z) }, '删除') : null
+			]))
+		]));
+		const redirectRows = redirects.map(r => E('tr', {}, [
+			E('td', {}, [ E('strong', {}, r.name || '（未命名）'), E('div', { class: 'nm-sub' }, r.section) ]),
+			E('td', {}, r.proto || '—'),
+			E('td', {}, `${r.src || 'wan'} : ${r.src_dport || '—'} → ${r.dest_ip || '—'} : ${r.dest_port || '—'}`),
+			E('td', {}, r.enabled ? '已启用' : '已停用'),
+			E('td', {}, E('div', { class: 'nm-actions' }, [
+				E('button', { class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null, click: () => this.openRedirectDialog(r) }, '编辑'),
+				E('button', { class: 'btn cbi-button cbi-button-remove', disabled: task ? 'disabled' : null, click: () => this.deleteRedirect(r) }, '删除')
+			]))
+		]));
+
+		const dmzCb = E('input', { type: 'checkbox', checked: dmz.enabled ? 'checked' : null });
+		const dmzIp = E('input', { type: 'text', value: dmz.dest_ip || '', placeholder: '例如 192.168.105.20' });
+		const dmzError = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const dmzForm = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, 'DMZ 把所有来自 WAN 的端口转发到一台 LAN 主机（仅 IPv4）。开启前请确认主机自身防火墙。'),
+			field('DMZ 主机 IP', dmzIp, '位于 LAN 子网内，不能是路由器、网络地址或广播地址。'),
+			field('状态', E('label', { class: 'nm-check' }, [ dmzCb, '启用 DMZ' ])),
+			dmzError,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn cbi-button-action important', disabled: task ? 'disabled' : null, click: async () => {
+					hideDialogError(dmzError);
+					try {
+						let res = await callSaveDmz(this.data.revision, dmzCb.checked ? '1' : '0', dmzIp.value.trim());
+						if (!res || res.ok !== true) { showDialogError(dmzError, res?.error || '保存 DMZ 失败'); return; }
+						this.error = ''; this.notice = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { showDialogError(dmzError, e.message || String(e)); }
+				} }, '保存 DMZ')
+			])
+		]);
+
+		return [
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [
+					E('div', {}, [ E('h3', {}, '防火墙区域'), E('div', { class: 'nm-muted' }, '区域策略、网络归属和是否允许访问 WAN；lan/wan 为内置区域。') ]),
+					E('button', { class: 'btn cbi-button cbi-button-add', disabled: task ? 'disabled' : null, click: () => this.openZoneDialog(null) }, '新建区域')
+				]),
+				zones.length ? E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+					E('thead', {}, E('tr', {}, [ E('th', {}, '区域'), E('th', {}, '接口'), E('th', {}, '入/出/转发'), E('th', {}, 'NAT'), E('th', {}, '访问 WAN'), E('th', {}, '操作') ])),
+					E('tbody', {}, zoneRows)
+				])) : E('p', { class: 'nm-muted' }, '没有防火墙区域。')
+			]),
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [
+					E('div', {}, [ E('h3', {}, '端口转发'), E('div', { class: 'nm-muted' }, 'WAN 入站端口映射到 LAN 主机；支持单端口或端口范围。') ]),
+					E('button', { class: 'btn cbi-button cbi-button-add', disabled: task ? 'disabled' : null, click: () => this.openRedirectDialog(null) }, '添加端口转发')
+				]),
+				redirects.length ? E('div', { class: 'nm-table-wrap' }, E('table', { class: 'table nm-table' }, [
+					E('thead', {}, E('tr', {}, [ E('th', {}, '名称'), E('th', {}, '协议'), E('th', {}, '外部端口 → 内部目标'), E('th', {}, '状态'), E('th', {}, '操作') ])),
+					E('tbody', {}, redirectRows)
+				])) : E('p', { class: 'nm-muted' }, '还没有端口转发规则。')
+			]),
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [ E('div', {}, [ E('h3', {}, 'DMZ'), E('div', { class: 'nm-muted' }, '把 WAN 的入站流量全部转发到 LAN 中的一台主机。') ]) ]),
+				dmzForm
+			]),
+			E('div', { class: 'nm-note' }, '只提供端口转发和 IPv4 DMZ；未做防火墙规则逐条编辑、UPnP 和 IPv6 端口转发。小修改也会进入 pending 确认并自动回滚。')
+		];
+	},
+
+	openZoneDialog: function(existing) {
+		const nameInput = E('input', { type: 'text', value: existing?.name || '', disabled: existing ? 'disabled' : null });
+		const netNames = [];
+		for (const n of (this.data.networks || [])) if (!netNames.includes(n.name)) netNames.push(n.name);
+		for (const n of (this.data.wan || [])) if (!netNames.includes(n.name)) netNames.push(n.name);
+		const selected = existing?.networks || [];
+		const netBoxes = netNames.map(name => {
+			const cb = E('input', { type: 'checkbox', checked: selected.includes(name) ? 'checked' : null, value: name });
+			return { name: name, cb: cb };
+		});
+		const netGrid = E('div', { class: 'nm-port-grid' }, netBoxes.map(x => E('label', {}, [ x.cb, x.name ])));
+		const sel = (value, dflt) => {
+			const v = value || dflt;
+			return E('select', { class: 'cbi-input-select' }, [ 'ACCEPT', 'REJECT', 'DROP' ].map(x => optionEl(x, x, x === v)));
+		};
+		const inputSel = sel(existing?.input, 'REJECT');
+		const outputSel = sel(existing?.output, 'ACCEPT');
+		const forwardSel = sel(existing?.forward, 'REJECT');
+		const masqCb = E('input', { type: 'checkbox', checked: existing?.masq ? 'checked' : null });
+		const mtuCb = E('input', { type: 'checkbox', checked: existing?.mtu_fix ? 'checked' : null });
+		const allowWanCb = E('input', { type: 'checkbox', checked: existing ? (existing.allow_wan ? 'checked' : null) : 'checked', disabled: existing?.name === 'wan' ? 'disabled' : null });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '区域决定接口默认的入站/出站/转发策略；修改 lan 或 wan 的策略可能影响当前访问。保存后需要确认，否则自动回滚。'),
+			E('div', { class: 'nm-warning' }, '新建区域不会自动加入防火墙转发；如果勾选“允许访问 WAN”，会创建该区域到 wan 的 forwarding。'),
+			field('区域名称', nameInput, '创建后不可改名；1–16 个字母/数字/下划线/点/横线。'),
+			field('网络接口', netGrid, '一个接口只能属于一个防火墙区域。'),
+			field('入站策略', inputSel, '进入路由器的流量。'),
+			field('出站策略', outputSel, '从路由器发出的流量。'),
+			field('转发策略', forwardSel, '经过路由器转发的流量。'),
+			field('NAT 设置', E('div', { style: 'display:grid;gap:8px' }, [
+				E('label', { class: 'nm-check' }, [ masqCb, '启用 MASQ（源地址伪装）' ]),
+				E('label', { class: 'nm-check' }, [ mtuCb, '启用 MTU 修复（mtu_fix）' ])
+			])),
+			field('访问 WAN', E('label', { class: 'nm-check' }, [ allowWanCb, '允许该区域转发到 wan（访问互联网/上联）' ]), 'wan 区域本身不受此开关影响。'),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-action important', click: async () => {
+					hideDialogError(errorNode);
+					let nets = netBoxes.filter(x => x.cb.checked).map(x => x.name).join(',');
+					this.startBusy('保存防火墙区域');
+					try {
+						let res = await callSaveFirewallZone(existing?.section || '', this.data.revision, nameInput.value.trim(), nets, inputSel.value, outputSel.value, forwardSel.value, masqCb.checked ? '1' : '0', mtuCb.checked ? '1' : '0', allowWanCb.checked ? '1' : '0');
+						if (!res || res.ok !== true) { this.stopBusy(); showDialogError(errorNode, res?.error || '保存防火墙区域失败'); ui.showModal(existing ? '编辑防火墙区域' : '新建防火墙区域', body); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '保存并等待确认')
+			])
+		]);
+		ui.showModal(existing ? '编辑防火墙区域' : '新建防火墙区域', body);
+	},
+
+	deleteZone: function(z) {
+		const body = E('div', { class: 'nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `要删除防火墙区域 ${z.name} 吗？区域仍有接口或被转发规则引用时后端会拒绝。`),
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-remove important', click: async () => {
+					this.startBusy('删除防火墙区域');
+					try {
+						let res = await callDeleteFirewallZone(z.section, this.data.revision);
+						if (!res || res.ok !== true) { this.stopBusy(); this.error = res?.error || '删除防火墙区域失败'; await this.refresh(); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '删除区域')
+			])
+		]);
+		ui.showModal('删除防火墙区域', body);
+	},
+
+	openRedirectDialog: function(existing) {
+		const nameInput = E('input', { type: 'text', value: existing?.name || '' });
+		const protoSel = E('select', { class: 'cbi-input-select' }, [ [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ], [ 'both', 'TCP + UDP' ] ].map(x => optionEl(x[0], x[1], x[0] === (existing?.proto === 'tcp udp' ? 'both' : existing?.proto || 'tcp'))));
+		const extInput = E('input', { type: 'text', value: existing?.src_dport || '', placeholder: '例如 8080 或 8000-8010' });
+		const ipInput = E('input', { type: 'text', value: existing?.dest_ip || '', placeholder: '例如 192.168.105.20' });
+		const portInput = E('input', { type: 'text', value: existing?.dest_port || '', placeholder: '留空则与外部端口相同' });
+		const enabledCb = E('input', { type: 'checkbox', checked: existing ? (existing.enabled ? 'checked' : null) : 'checked' });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const body = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '从 WAN 端口转发到 LAN 主机的端口转发规则（DNAT）。保存后需要确认，否则自动回滚。'),
+			field('规则名称', nameInput, '便于识别的名称，不能为空，最长 64 字节。'),
+			field('协议', protoSel),
+			field('外部端口（WAN）', extInput, '1–65535 的单端口或起止范围，例如 8080 或 8000-8010。'),
+			field('内部 IP', ipInput, '必须位于当前 LAN 子网内，不能是路由器地址、网络地址或广播地址。'),
+			field('内部端口', portInput, '留空表示与外部端口相同。'),
+			field('状态', E('label', { class: 'nm-check' }, [ enabledCb, '启用此规则' ])),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-action important', click: async () => {
+					hideDialogError(errorNode);
+					this.startBusy('保存端口转发');
+					try {
+						let res = await callSaveRedirect(existing?.section || '', this.data.revision, nameInput.value.trim(), protoSel.value, extInput.value.trim(), ipInput.value.trim(), portInput.value.trim(), enabledCb.checked ? '1' : '0');
+						if (!res || res.ok !== true) { this.stopBusy(); showDialogError(errorNode, res?.error || '保存端口转发失败'); ui.showModal(existing ? '编辑端口转发' : '添加端口转发', body); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '保存并等待确认')
+			])
+		]);
+		ui.showModal(existing ? '编辑端口转发' : '添加端口转发', body);
+	},
+
+	deleteRedirect: function(r) {
+		const body = E('div', { class: 'nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, `要删除端口转发规则 ${r.name || r.section} 吗？`),
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn', click: () => ui.hideModal() }, '取消'),
+				E('button', { class: 'btn cbi-button-remove important', click: async () => {
+					this.startBusy('删除端口转发');
+					try {
+						let res = await callDeleteRedirect(r.section, this.data.revision);
+						if (!res || res.ok !== true) { this.stopBusy(); this.error = res?.error || '删除端口转发失败'; await this.refresh(); return; }
+						this.stopBusy(); this.notice = ''; this.error = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.stopBusy(); this.error = e.message || String(e); await this.refresh(); }
+				} }, '删除端口转发')
+			])
+		]);
+		ui.showModal('删除端口转发', body);
 	},
 
 	renderBridges: function(bridges, task) {
