@@ -269,7 +269,7 @@ return view.extend({
 					E('div', { class: 'nm-panel-head' }, [
 						E('div', {}, [ E('h3', {}, '物理端口'), E('div', { class: 'nm-muted' }, '来自 netifd 的真实 link、速率、所属接口和网桥。') ])
 					]),
-					this.renderPorts(ports)
+					this.renderPorts(ports, task)
 				]),
 				E('div', { class: 'nm-panel' }, [
 					E('div', { class: 'nm-panel-head' }, [
@@ -884,7 +884,7 @@ return view.extend({
 		]));
 	},
 
-	renderPorts: function(ports) {
+	renderPorts: function(ports, task) {
 		if (!ports.length)
 			return E('p', { class: 'nm-muted' }, '没有可显示的物理端口。');
 

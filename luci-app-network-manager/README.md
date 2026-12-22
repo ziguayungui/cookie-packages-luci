@@ -4,7 +4,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r7
+- `luci-app-network-manager` 0.1.0-r13
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
@@ -61,3 +61,17 @@ WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog 
 - IPv6 tab: WAN6 read-only status (protocol, device, IPv6 addresses) + LAN IPv6 controls (enable, prefix length, RA, DHCPv6) with save; disabled switch disables dependent inputs. Uses `update_lan_ipv6`.
 - Additional ACL write methods: save_bridge, delete_bridge, save_local_network, delete_local_network, update_lan_ipv6.
 - UI check on target: tabs/dialogs visible, bridge checkbox grid has 7 entries, no page errors. Build/test status: backend offline 87 tests, UI node check passes.
+
+
+## v2 completion (0.1.0-r13)
+
+- Six tabs: **本地网络 / WAN 上网 / IPv6 / 网桥与端口 / 防火墙 / DNS**; responsive tab bar, summary stats, quick edit CTA.
+- 本地网络: edit main network; extra static local networks (bridge or 802.1Q VLAN device), add/edit/delete; DHCP reservations and leases.
+- WAN 上网: WAN table now shows metric; per-WAN “路由优先级” dialog (`save_wan_metric`), plus existing DHCP/static/PPPoE editor.
+- IPv6: WAN6 read-only status + LAN IPv6/prefix/RA/DHCPv6 controls.
+- 网桥与端口: bridge edit/add/delete; physical ports table with role badge, “设置角色” dialog (LAN/WAN/未分配), and VLAN sub-interface table with add/edit/delete dialogs; the VLAN dialog warns that it is 802.1Q sub-interface, not bridge VLAN filtering.
+- 防火墙: zones table (policies, NAT, WAN access) with add/edit/delete; port forwarding table with add/edit/delete; DMZ enable/IP form. Built-in lan/wan cannot be deleted; errors stay in dialog/pending state.
+- DNS: current DNS mode/server/DoH status; mode selector auto/custom/DoH; custom IPv4 servers; DoH URL/bootstrap with Cloudflare/Google/Quad9 fill buttons; `https-dns-proxy` availability warning.
+- Global conflict banner when `overview.conflict` is set, with a “已了解” clear action; task banner scope labels cover wan_priority, firewall_zone, port_forward, dmz, dns, port_role, vlan, ipv6, local_network, bridge, reservation.
+- UI regression on target (r13): all six tabs render expected panels; WAN priority, VLAN, port-role and DNS dialogs show expected fields; no pageerror.
+- Install prerequisite: DoH needs `https-dns-proxy` (installed on test target from feed; target has 249 packages). `apk add https-dns-proxy` before using DoH on a fresh target. DoH service is disabled by default/after tests.
