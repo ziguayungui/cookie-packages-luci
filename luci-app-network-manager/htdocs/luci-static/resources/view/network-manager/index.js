@@ -26,6 +26,10 @@ const callUpdateIpv6 = rpc.declare({
 	object: 'network.manager', method: 'update_lan_ipv6',
 	params: ['base_revision', 'enabled', 'prefix_len', 'ra', 'dhcpv6']
 });
+const callSaveDns = rpc.declare({
+	object: 'network.manager', method: 'save_dns',
+	params: ['base_revision', 'mode', 'servers', 'doh_url', 'doh_bootstrap']
+});
 const callClearConflict = rpc.declare({
 	object: 'network.manager', method: 'clear_conflict', params: []
 });
@@ -264,6 +268,8 @@ return view.extend({
 			tabContent = this.renderIpv6Tab(data, task);
 		else if (tab === 'firewall')
 			tabContent = this.renderFirewallTab(data, task);
+		else if (tab === 'dns')
+			tabContent = this.renderDnsTab(data, task);
 		else
 			tabContent = [
 				E('div', { class: 'nm-panel' }, [
@@ -295,7 +301,7 @@ return view.extend({
 				])
 			];
 
-		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ipv6', 'IPv6' ], [ 'ports', '网桥与端口' ], [ 'firewall', '防火墙' ] ];
+		const tabs = [ [ 'local', '本地网络' ], [ 'wan', 'WAN 上网' ], [ 'ipv6', 'IPv6' ], [ 'ports', '网桥与端口' ], [ 'firewall', '防火墙' ], [ 'dns', 'DNS' ] ];
 
 		return [
 			E('div', { class: 'nm-head' }, [
@@ -353,7 +359,7 @@ return view.extend({
 		this.taskAnchor = { id: task.id, remaining: remain, at: Date.now() };
 		const pending = task.phase === 'pending_confirm';
 		const confirmed = task.phase === 'confirmed';
-		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : task.kind === 'wan_priority' ? `WAN 优先级 ${task.target || ''}` : '网络';
+		const scope = task.kind === 'wan' ? `WAN ${task.target}` : task.kind === 'reservation' ? `地址预留 ${task.target || ''}` : task.kind === 'bridge' ? `网桥 ${task.target || ''}` : task.kind === 'local_network' ? `本地网络 ${task.target || ''}` : task.kind === 'ipv6' ? 'LAN IPv6' : task.kind === 'firewall_zone' ? `防火墙区域 ${task.target || ''}` : task.kind === 'port_forward' ? `端口转发 ${task.target || ''}` : task.kind === 'dmz' ? `DMZ ${task.target || ''}` : task.kind === 'wan_priority' ? `WAN 优先级 ${task.target || ''}` : task.kind === 'dns' ? `DNS ${task.target || ''}` : '网络';
 		const title = pending ? `${scope}新配置已生效，请确认保留` : confirmed ? '配置已确认，正在清理临时地址' : '网络配置任务';
 		let desc;
 
@@ -736,6 +742,76 @@ return view.extend({
 			])
 		]);
 		ui.showModal('删除端口转发', body);
+	},
+
+	renderDnsTab: function(data, task) {
+		const dns = data.dns || { mode: 'auto', servers: [], doh: { url: '', bootstrap: '' }, doh_available: false };
+		const mode = dns.mode || 'auto';
+		const modeSel = E('select', { class: 'cbi-input-select' }, [
+			optionEl('auto', '自动（沿用 WAN/上游下发的 DNS）', mode === 'auto'),
+			optionEl('custom', '自定义上游 DNS（IPv4）', mode === 'custom'),
+			optionEl('doh', 'DNS over HTTPS（DoH）', mode === 'doh')
+		]);
+		const serversInput = E('input', { type: 'text', value: (dns.servers || []).join(', '), placeholder: '例如 1.1.1.1, 8.8.8.8' });
+		const urlInput = E('input', { type: 'text', value: dns.doh?.url || 'https://cloudflare-dns.com/dns-query' });
+		const bootstrapInput = E('input', { type: 'text', value: dns.doh?.bootstrap || '1.1.1.1,1.0.0.1' });
+		const errorNode = E('div', { class: 'nm-dialog-error', style: 'display:none' });
+		const sync = () => {
+			serversInput.disabled = modeSel.value !== 'custom';
+			urlInput.disabled = modeSel.value !== 'doh';
+			bootstrapInput.disabled = modeSel.value !== 'doh';
+		};
+		modeSel.addEventListener('change', sync);
+		sync();
+		const setDoh = (url, boot) => {
+			modeSel.value = 'doh';
+			urlInput.value = url; bootstrapInput.value = boot;
+			sync();
+		};
+		const form = E('div', { class: 'nm-form nm-modal' }, [
+			E('div', { class: 'nm-modal-intro' }, '选择路由器的上游 DNS 解析方式。自动模式沿用 WAN/上游提供；自定义模式让 dnsmasq 忽略运营商 DNS 并只使用指定服务器；DoH 通过 https-dns-proxy 加密到解析器。'),
+			E('div', { class: 'nm-warning' }, '切换上游 DNS 可能让解析短暂中断；保存后请确认。DoH 需要 https-dns-proxy 包；关闭 DoH 时会恢复切换前的 dnsmasq 配置，再由目标模式接管。'),
+			!dns.doh_available ? E('div', { class: 'nm-warning' }, '当前未安装 https-dns-proxy，DoH 模式不可用。自动/自定义上游 DNS 仍可用；请先在软件源安装该包。') : null,
+			field('上游 DNS 模式', modeSel),
+			field('自定义上游 DNS 服务器', serversInput, '仅 IPv4；多个用逗号或空格分隔。此模式会设置 dnsmasq noresolv=1。'),
+			field('DoH URL', urlInput, '必须为 https:// 开头的 RFC 8484 DoH endpoint。'),
+			field('DoH bootstrap DNS', bootstrapInput, '用于解析 DoH 域名的普通 IPv4 DNS；多个用逗号分隔。'),
+			E('div', { class: 'nm-actions' }, [
+				E('span', { class: 'nm-muted' }, '快捷填充：'),
+				E('button', { class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null, click: () => setDoh('https://cloudflare-dns.com/dns-query', '1.1.1.1,1.0.0.1') }, 'Cloudflare'),
+				E('button', { class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null, click: () => setDoh('https://dns.google/dns-query', '8.8.8.8,8.8.4.4') }, 'Google'),
+				E('button', { class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null, click: () => setDoh('https://dns.quad9.net/dns-query', '9.9.9.9,149.112.112.112') }, 'Quad9')
+			]),
+			errorNode,
+			E('div', { class: 'nm-modal-actions' }, [
+				E('button', { class: 'btn cbi-button-action important', disabled: task ? 'disabled' : null, click: async () => {
+					hideDialogError(errorNode);
+					this.loading = true;
+					try {
+						let res = await callSaveDns(this.data.revision, modeSel.value, serversInput.value.trim(), urlInput.value.trim(), bootstrapInput.value.trim());
+						this.loading = false;
+						if (!res || res.ok !== true) { showDialogError(errorNode, res?.error || '应用 DNS 配置失败'); return; }
+						this.error = ''; this.notice = ''; this.timedOut = false; await this.refresh();
+					} catch (e) { this.loading = false; showDialogError(errorNode, e.message || String(e)); }
+				} }, '应用 DNS 设置')
+			])
+		]);
+		const kv = [
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '当前模式'), E('div', { class: 'v' }, mode === 'custom' ? '自定义上游 DNS' : mode === 'doh' ? 'DoH' : '自动（WAN/上游）') ]),
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '当前自定义上游'), E('div', { class: 'v' }, (dns.servers || []).join(', ') || '—') ]),
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, '当前 DoH URL'), E('div', { class: 'v' }, dns.doh?.url || '—') ]),
+			E('div', { class: 'nm-kv' }, [ E('div', { class: 'k' }, 'DoH 组件'), E('div', { class: 'v' }, dns.doh_available ? 'https-dns-proxy 已安装' : '未安装') ])
+		];
+		return [
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [ E('div', {}, [ E('h3', {}, '当前上游 DNS'), E('div', { class: 'nm-muted' }, '来自 /etc/config/dhcp 与 https-dns-proxy 的当前状态；DHCP 下发给客户端的 DNS 仍由本地 dnsmasq 处理。') ]) ]),
+				E('div', { class: 'nm-grid2' }, kv)
+			]),
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [ E('div', {}, [ E('h3', {}, '上游 DNS / DoH 设置'), E('div', { class: 'nm-muted' }, '修改路由器解析上游；不会更改 LAN/DHCP 下发的 DNS，也不会更改防火墙放行。') ]) ]),
+				form
+			])
+		];
 	},
 
 	renderBridges: function(bridges, task) {
