@@ -4,7 +4,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r13
+- `luci-app-network-manager` 0.1.0-r16
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
@@ -75,3 +75,14 @@ WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog 
 - Global conflict banner when `overview.conflict` is set, with a “已了解” clear action; task banner scope labels cover wan_priority, firewall_zone, port_forward, dmz, dns, port_role, vlan, ipv6, local_network, bridge, reservation.
 - UI regression on target (r13): all six tabs render expected panels; WAN priority, VLAN, port-role and DNS dialogs show expected fields; no pageerror.
 - Install prerequisite: DoH needs `https-dns-proxy` (installed on test target from feed; target has 249 packages). `apk add https-dns-proxy` before using DoH on a fresh target. DoH service is disabled by default/after tests.
+
+
+## 家用常用版首屏（0.1.0-r16，2026-12-28）
+
+按产品化反馈，把“专业配置全部铺在第一层”的页面改成 **常用版默认首屏 + 高级网络入口**：
+
+- 默认进入页为“家庭网络”，没有旧的 6 个专业标签页、没有网桥/端口/WAN 数量等统计卡，也不再直接出现 ACCEPT/REJECT/DROP、MASQ、MTU fix、metric、ip6assign、Bootstrap 等词。
+- 首屏只保留：互联网连接状态与“修改上网设置”；家庭网络地址、DHCP 设备地址范围、Wi‑Fi 名称、地址预留数量和“修改家庭网络 / 添加地址预留”；当前已连接设备（来自 DHCP 租约，最多 6 条）；Wi‑Fi 摘要及跳转到独立 `wifi-manager` 的“打开 Wi‑Fi 设置”；常用操作（端口转发 / DMZ、IPv6）以及底部“高级网络”说明卡。
+- 页头和页底都有进入高级网络的入口；高级网络页头为“高级网络”，有“← 返回常用版”按钮，保留原来的六个专业标签：本地网络 / WAN 上网 / IPv6 / 网桥与端口 / 防火墙 / DNS，并加了一条“这些设置会影响网络连通性”的说明。
+- 高级页不再展示旧统计卡；两套视图共用 pending 确认、回滚、外部修改冲突与运行时警告提示。刷新不改变当前模式；在高级页切换标签后返回常用版即可回到首屏。
+- 交互回归（真机）：默认页 tabs=0、stats=0；桌面和 390px 宽视口均无横向溢出；从常用版打开“修改家庭网络”“修改上网设置”弹窗正常；从常用版添加地址预留→pending 确认→在高级网络删除→确认→返回常用版，全程无 pageerror；六标签高级页仍可进入，返回后首页正常。截图存于 workspace `.screenshots/nm-home*.png`。

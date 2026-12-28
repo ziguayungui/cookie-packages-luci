@@ -134,6 +134,35 @@ const STYLE = [
 	'.nm-page table.nm-table th{font-size:12px;opacity:.7;text-transform:uppercase}',
 	'.nm-page .nm-sub{font-size:12px;opacity:.6;margin-top:2px}',
 	'.nm-page .nm-note{font-size:12px;opacity:.68;margin-top:10px}',
+	'.nm-page .nm-home-status{display:flex;align-items:center;gap:14px;flex-wrap:wrap;border:1px solid rgba(127,127,127,.22);border-radius:12px;padding:18px 20px;margin-bottom:18px;background:var(--background-color-high,#fff)}',
+	'.nm-page .nm-home-status.ok{border-color:#86efac;background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(16,185,129,.03))}',
+	'.nm-page .nm-home-status.err{border-color:#fca5a5;background:linear-gradient(135deg,rgba(239,68,68,.11),rgba(239,68,68,.03))}',
+	'.nm-page .nm-home-status-icon{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;flex:none;background:#d1fae5;color:#065f46}',
+	'.nm-page .nm-home-status.err .nm-home-status-icon{background:#fee2e2;color:#991b1b}',
+	'.nm-page .nm-home-status-text{flex:1;min-width:200px}',
+	'.nm-page .nm-home-status-title{font-size:20px;font-weight:700;line-height:1.3}',
+	'.nm-page .nm-home-status-desc{font-size:13px;opacity:.72;margin-top:3px}',
+	'.nm-page .nm-home-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:18px}',
+	'.nm-page .nm-home-card{border:1px solid rgba(127,127,127,.22);border-radius:12px;padding:18px;background:var(--background-color-high,#fff);display:flex;flex-direction:column;gap:10px}',
+	'.nm-page .nm-home-card-title{font-size:17px;font-weight:700}',
+	'.nm-page .nm-home-big{font-size:26px;font-weight:700;letter-spacing:.2px;word-break:break-all}',
+	'.nm-page .nm-home-info{display:grid;gap:7px;font-size:13px;padding:8px 0}',
+	'.nm-page .nm-home-info>div{display:flex;flex-direction:column;gap:1px}',
+	'.nm-page .nm-home-info span{opacity:.62}',
+	'.nm-page .nm-home-info strong{font-size:14px;line-height:1.4;word-break:break-word}',
+	'.nm-page .nm-home-devices{list-style:none;margin:0;padding:0;display:grid;gap:6px}',
+	'.nm-page .nm-home-devices li{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.16)}',
+	'.nm-page .nm-home-wifi-list{display:flex;flex-wrap:wrap;gap:6px}',
+	'.nm-page .nm-home-pill{font-size:12px;padding:3px 8px;border-radius:999px;background:rgba(59,130,246,.1);color:#1d4ed8;font-weight:600}',
+	'.nm-page .nm-home-action-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}',
+	'.nm-page .nm-home-action{appearance:none;border:1px solid rgba(127,127,127,.22);border-radius:8px;background:rgba(127,127,127,.04);color:inherit;text-align:left;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:3px;font:inherit}',
+	'.nm-page .nm-home-action:hover{border-color:#3b82f6;background:rgba(59,130,246,.06)}',
+	'.nm-page .nm-home-action strong{font-size:14px}',
+	'.nm-page .nm-home-action span{font-size:12px;opacity:.68}',
+	'.nm-page .nm-home-action:disabled{opacity:.5;cursor:not-allowed}',
+	'.nm-page .nm-home-advanced{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border:1px dashed rgba(127,127,127,.35);border-radius:12px;padding:16px 18px;margin:18px 0;background:rgba(127,127,127,.035)}',
+	'.nm-page .nm-home-advanced-title{font-size:17px;font-weight:700;margin-bottom:3px}',
+	'.nm-page .nm-advanced-banner{border:1px solid rgba(59,130,246,.18);border-radius:8px;padding:10px 13px;margin-bottom:14px;background:rgba(59,130,246,.06);font-size:13px;line-height:1.5}',
 	'.nm-modal{font-size:14px;line-height:1.5}',
 	'.nm-modal .nm-modal-intro{margin:0 0 18px;padding:11px 13px;border-radius:8px;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.18);font-size:13px;line-height:1.55}',
 	'.nm-modal .nm-field{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 20px;align-items:start;margin:0 0 15px}',
@@ -206,6 +235,7 @@ return view.extend({
 		this.refreshing = false;
 		this.timedOut = false;
 		this.activeTab = 'local';
+		this.viewMode = 'home';
 		this.root = E('div', { class: 'nm-page' }, [
 			E('style', { type: 'text/css' }, STYLE),
 			E('div', { class: 'nm-body' })
@@ -219,7 +249,185 @@ return view.extend({
 		dom.content(this.root.querySelector('.nm-body'), this.content());
 	},
 
+	renderGlobalNotices: function(data, task) {
+		return [
+			this.notice ? E('div', { class: 'alert-message success' }, this.notice) : null,
+			this.error ? E('div', { class: 'alert-message error' }, this.error) : null,
+			!data.runtime_ok ? E('div', { class: 'alert-message warning' }, [
+				E('strong', {}, '暂时无法读取实时网络状态：'), data.runtime_error || 'network.interface dump 没有返回数据'
+			]) : null,
+			data.conflict ? E('div', { class: 'alert-message warning' }, [
+				E('strong', {}, '检测到外部配置修改：'),
+				`在${data.conflict.kind || '网络'}事务的${data.conflict.phase || '窗口'}阶段，配置被其他操作修改。系统保留了外部修改，没有用旧快照覆盖。`,
+				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'margin-left:8px', click: async () => { await callClearConflict(); await this.refresh(); } }, '已了解')
+			]) : null,
+			task ? this.renderTask(task) : null
+		];
+	},
+
+	goAdvanced: function(tab) {
+		this.viewMode = 'advanced';
+		this.activeTab = tab || 'local';
+		this.paint();
+	},
+
+	goHome: function() {
+		this.viewMode = 'home';
+		this.paint();
+	},
+
+	renderHome: function() {
+		const data = this.data || {};
+		const task = data.task || null;
+		const lan = data.lan || {};
+		const wan = data.wan || [];
+		const upWans = wan.filter(w => w.up);
+		const activeWan = upWans.find(w => w.zone === 'wan') || upWans[0] || null;
+		const leaseList = data.leases || [];
+		const reservations = data.reservations || [];
+		const wifiNames = [];
+
+		for (const s of (lan.ssids || [])) {
+			const name = s.ssid || '（隐藏网络）';
+			if (!wifiNames.includes(name)) wifiNames.push(name);
+		}
+
+		const addressRange = (lan.dhcp && lan.dhcp.start_addr)
+			? `${lan.dhcp.start_addr} – ${lan.dhcp.end_addr}`
+			: '未配置';
+		const statusTitle = activeWan ? '互联网已连接' : '互联网未连接';
+		const statusDesc = activeWan
+			? `网络连接正常${activeWan.gateway ? '，网关 ' + activeWan.gateway : ''}`
+			: '请检查上网线路或宽带连接';
+
+		return [
+			E('div', { class: 'nm-head' }, [
+				E('div', {}, [
+					E('h2', {}, '家庭网络'),
+					E('div', { class: 'nm-muted' }, '常用的网络设置都在这里；更专业的配置收在“高级网络”里。')
+				]),
+				E('div', { class: 'nm-quick-actions' }, [
+					E('button', {
+						class: 'btn cbi-button cbi-button-neutral',
+						click: () => this.goAdvanced('local')
+					}, '高级网络'),
+					E('button', {
+						class: 'btn cbi-button cbi-button-action',
+						disabled: (this.loading || this.refreshing) ? 'disabled' : null,
+						click: () => this.refresh()
+					}, '刷新')
+				])
+			]),
+			...this.renderGlobalNotices(data, task),
+			E('div', { class: 'nm-home-status ' + (activeWan ? 'ok' : 'err') }, [
+				E('div', { class: 'nm-home-status-icon' }, activeWan ? '✓' : '!'),
+				E('div', { class: 'nm-home-status-text' }, [
+					E('div', { class: 'nm-home-status-title' }, statusTitle),
+					E('div', { class: 'nm-home-status-desc' }, statusDesc)
+				]),
+				E('div', { class: 'nm-quick-actions' }, [
+					E('button', {
+						class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null,
+						click: () => {
+							if (activeWan && activeWan.editable) this.openWanDialog(activeWan);
+							else this.goAdvanced('wan');
+						}
+					}, '修改上网设置')
+				])
+			]),
+			E('div', { class: 'nm-home-grid' }, [
+				E('div', { class: 'nm-home-card' }, [
+					E('div', { class: 'nm-home-card-title' }, '家庭网络地址'),
+					E('div', { class: 'nm-muted' }, '手机、电脑连接路由器后，用下面的地址访问管理页面。'),
+					E('div', { class: 'nm-home-big' }, lan.ipaddr || '—'),
+					E('div', { class: 'nm-home-info' }, [
+						E('div', {}, [ E('span', {}, '设备地址范围'), E('strong', {}, addressRange) ]),
+						E('div', {}, [ E('span', {}, 'Wi-Fi 名称'), E('strong', {}, wifiNames.join('、') || '—') ]),
+						E('div', {}, [ E('span', {}, '地址预留'), E('strong', {}, `${reservations.length} 个`) ])
+					]),
+					E('div', { class: 'nm-actions' }, [
+						lan.editable ? E('button', {
+							class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
+							click: () => this.openLanDialog(lan)
+						}, '修改家庭网络') : null,
+						E('button', {
+							class: 'btn cbi-button cbi-button-action', disabled: task ? 'disabled' : null,
+							click: () => this.openReservationDialog(null)
+						}, '添加地址预留')
+					])
+				]),
+				E('div', { class: 'nm-home-card' }, [
+					E('div', { class: 'nm-home-card-title' }, '已连接设备'),
+					E('div', { class: 'nm-muted' }, '正在使用 DHCP 地址的设备。'),
+					leaseList.length
+						? E('ul', { class: 'nm-home-devices' }, leaseList.slice(0, 6).map(l => E('li', {}, [
+							E('strong', {}, l.hostname || '未命名设备'),
+							E('span', {}, l.ip || '—')
+						])))
+						: E('p', { class: 'nm-muted' }, '当前没有设备租约。'),
+					leaseList.length > 6 ? E('div', { class: 'nm-note' }, `还有 ${leaseList.length - 6} 台设备`) : null
+				]),
+				E('div', { class: 'nm-home-card' }, [
+					E('div', { class: 'nm-home-card-title' }, 'Wi-Fi'),
+					E('div', { class: 'nm-muted' }, '无线设置由 Wi-Fi 管理器独立负责，这里不会改动 Wi-Fi。'),
+					wifiNames.length ? E('div', { class: 'nm-home-wifi-list' }, wifiNames.map(n => E('span', { class: 'nm-home-pill' }, n))) : null,
+					E('div', { class: 'nm-actions' }, [
+						E('button', {
+							class: 'btn cbi-button cbi-button-action',
+							click: () => { window.location.href = '/cgi-bin/luci/admin/network/wifi-manager'; }
+						}, '打开 Wi-Fi 设置')
+					])
+				])
+			]),
+			E('div', { class: 'nm-panel' }, [
+				E('div', { class: 'nm-panel-head' }, [
+					E('div', {}, [
+						E('h3', {}, '常用操作'),
+						E('div', { class: 'nm-muted' }, '这些是家里比较常用、但不算基础的网络设置。')
+					])
+				]),
+				E('div', { class: 'nm-home-action-grid' }, [
+					E('button', {
+						class: 'nm-home-action', disabled: task ? 'disabled' : null,
+						click: () => this.goAdvanced('firewall')
+					}, [ E('strong', {}, '端口转发 / DMZ'), E('span', {}, '从外网访问家里某台设备') ]),
+					E('button', {
+						class: 'nm-home-action', disabled: task ? 'disabled' : null,
+						click: () => this.goAdvanced('ipv6')
+					}, [ E('strong', {}, 'IPv6'), E('span', {}, '查看或调整 IPv6 地址分配') ])
+				])
+			]),
+			E('div', { class: 'nm-home-advanced' }, [
+				E('div', {}, [
+					E('div', { class: 'nm-home-advanced-title' }, '高级网络'),
+					E('div', { class: 'nm-muted' }, '网桥、端口、VLAN、防火墙区域、DNS/DoH、多 WAN 优先级等专业配置')
+				]),
+				E('button', { class: 'btn cbi-button cbi-button-action', click: () => this.goAdvanced('local') }, '进入高级网络')
+			]),
+			E('div', { class: 'nm-note' }, '本页是独立的网络管理模块；Wi-Fi 在 Wi-Fi 管理器中设置。访客/IoT 暂不做。')
+		];
+	},
+
 	content: function() {
+		const data = this.data || {};
+
+		if (!data.ok) {
+			return [
+				E('div', { class: 'nm-head' }, [
+					E('div', {}, E('h2', {}, '家庭网络')),
+					E('button', { class: 'btn cbi-button cbi-button-action', click: () => this.refresh() }, '刷新')
+				]),
+				E('div', { class: 'alert-message error' }, data.error || '无法读取网络概览')
+			];
+		}
+
+		if (this.viewMode === 'advanced')
+			return this.renderAdvanced();
+
+		return this.renderHome();
+	},
+
+	renderAdvanced: function() {
 		const data = this.data || { ok: false, task: null, networks: [], wan: [], ports: [], bridges: [], zones: [] };
 		const task = data.task || null;
 
@@ -238,8 +446,6 @@ return view.extend({
 		const wan = data.wan || [];
 		const ports = (data.ports || []).filter(p => !p.internal);
 		const bridges = data.bridges || [];
-		const wanUp = wan.filter(w => w.up).length;
-		const portsUp = ports.filter(p => p.carrier).length;
 		const tab = this.activeTab || 'local';
 		let tabContent;
 
@@ -251,7 +457,7 @@ return view.extend({
 					]),
 					this.renderWan(wan, task)
 				]),
-				E('div', { class: 'nm-note' }, 'IPv6 / RA / DHCPv6 与上游 DNS/DoH 配置将在后续完善。')
+				E('div', { class: 'nm-note' }, '如需 IPv6、RA/DHCPv6 或 DNS/DoH 设置，请使用对应的标签页。')
 			];
 		else if (tab === 'ports')
 			tabContent = [
@@ -322,38 +528,22 @@ return view.extend({
 		return [
 			E('div', { class: 'nm-head' }, [
 				E('div', {}, [
-					E('h2', {}, 'Network Manager'),
-					E('div', { class: 'nm-muted' }, '独立的网络管理模块：管理本地网络、WAN、DHCP、网桥与端口。')
+					E('h2', {}, '高级网络'),
+					E('div', { class: 'nm-muted' }, '这些设置会影响网络连通性；保存后需要确认，未确认会自动回滚。')
 				]),
 				E('div', { class: 'nm-quick-actions' }, [
-					(data.lan && data.lan.editable) ? E('button', {
-						class: 'btn cbi-button cbi-button-edit', disabled: task ? 'disabled' : null,
-						click: () => this.openLanDialog(data.lan)
-					}, '编辑主网络') : null,
+					E('button', {
+						class: 'btn cbi-button cbi-button-neutral',
+						click: () => this.goHome()
+					}, '← 返回常用版'),
 					E('button', {
 						class: 'btn cbi-button cbi-button-action', disabled: (this.loading || this.refreshing) ? 'disabled' : null,
 						click: () => this.refresh()
 					}, '刷新')
 				])
 			]),
-			this.notice ? E('div', { class: 'alert-message success' }, this.notice) : null,
-			this.error ? E('div', { class: 'alert-message error' }, this.error) : null,
-			!data.runtime_ok ? E('div', { class: 'alert-message warning' }, [
-				E('strong', {}, '网络运行状态不可用：'), data.runtime_error || 'network.interface dump 没有返回数据'
-			]) : null,
-			task ? this.renderTask(task) : null,
-			data.conflict ? E('div', { class: 'alert-message warning' }, [
-				E('strong', {}, '检测到外部配置修改：'),
-				`在${data.conflict.kind || '网络'}事务的${data.conflict.phase || '窗口'}阶段，配置被其他操作修改。系统保留了外部修改，没有用旧快照覆盖。`,
-				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'margin-left:8px', click: async () => { await callClearConflict(); await this.refresh(); } }, '已了解')
-			]) : null,
-			E('div', { class: 'nm-summary' }, [
-				E('div', { class: 'nm-stat' }, [ E('b', {}, String(networks.length)), '本地网络' ]),
-				E('div', { class: 'nm-stat' }, [ E('b', {}, `${wanUp} / ${wan.length}`), '已连接 WAN' ]),
-				E('div', { class: 'nm-stat' }, [ E('b', {}, `${portsUp} / ${ports.length}`), '已连接端口' ]),
-				E('div', { class: 'nm-stat' }, [ E('b', {}, String(bridges.length)), '网桥' ]),
-				E('div', { class: 'nm-stat' }, [ E('b', {}, String((data.reservations || []).length)), '地址预留' ])
-			]),
+			E('div', { class: 'nm-advanced-banner' }, '这里是完整的专业配置：本地网络接口、WAN、IPv6、网桥与端口、VLAN、防火墙、DNS/DoH、多 WAN 优先级。'),
+			...this.renderGlobalNotices(data, task),
 			E('div', { class: 'nm-tabs', role: 'tablist' }, tabs.map(t => E('button', {
 				class: 'nm-tab' + (tab === t[0] ? ' active' : ''),
 				role: 'tab',
@@ -361,7 +551,7 @@ return view.extend({
 				click: () => this.switchTab(t[0])
 			}, t[1]))),
 			E('div', { class: 'nm-tab-content', role: 'tabpanel' }, tabContent),
-			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。访客/IoT 暂不做；IPv6、端口角色/VLAN、防火墙与转发、DNS/DoH 等仍在完善。')
+			E('div', { class: 'nm-note' }, '本页面属于独立的 network-manager 模块，不改写 Wi-Fi 配置。访客/IoT 暂不做。')
 		];
 	},
 
