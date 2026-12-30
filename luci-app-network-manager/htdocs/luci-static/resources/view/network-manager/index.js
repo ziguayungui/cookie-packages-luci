@@ -90,8 +90,8 @@ const callRollback = rpc.declare({
 });
 
 const STYLE = [
-	'.nm-page .nm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}',
-	'.nm-page .nm-head h2{margin:0}',
+	'.nm-page .nm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;background:var(--background-color-high,#fff);border:1px solid rgba(127,127,127,.18);border-radius:12px;padding:16px 20px;flex-wrap:wrap}',
+	'.nm-page .nm-head h2{margin:0;padding:0;background:none;border-radius:0;font-size:22px;line-height:1.3}',
 	'.nm-page .nm-hero{border:1px solid rgba(127,127,127,.20);border-radius:12px;padding:18px 20px;background:linear-gradient(135deg,rgba(59,130,246,.08),rgba(59,130,246,.015));margin-bottom:14px}',
 	'.nm-page .nm-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid rgba(127,127,127,.22);margin:14px 0 18px}',
 	'.nm-page .nm-tab{appearance:none;border:0;border-bottom:3px solid transparent;background:transparent;color:inherit;padding:10px 18px;font:inherit;font-weight:600;white-space:nowrap;cursor:pointer;opacity:.68}',
@@ -119,7 +119,7 @@ const STYLE = [
 	'.nm-page .nm-kv{background:rgba(127,127,127,.08);border-radius:6px;padding:8px 10px}',
 	'.nm-page .nm-kv .k{font-size:12px;opacity:.62}',
 	'.nm-page .nm-kv .v{font-weight:600;margin-top:2px;word-break:break-word}',
-	'.nm-page{max-width:1180px;margin:0 auto}',
+	'.nm-page{width:100%;max-width:1320px;margin:0 auto;min-width:0}',
 	'.nm-page .nm-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}',
 	'.nm-page .nm-stat{border:1px solid rgba(127,127,127,.22);border-radius:8px;padding:12px 14px}',
 	'.nm-page .nm-stat b{font-size:22px;display:block}',
@@ -144,6 +144,7 @@ const STYLE = [
 	'.nm-page .nm-home-status-desc{font-size:13px;opacity:.72;margin-top:3px}',
 	'.nm-page .nm-home-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:18px}',
 	'.nm-page .nm-home-card{border:1px solid rgba(127,127,127,.22);border-radius:12px;padding:18px;background:var(--background-color-high,#fff);display:flex;flex-direction:column;gap:10px}',
+	'.nm-page .nm-home-card>.nm-actions{margin-top:auto}',
 	'.nm-page .nm-home-card-title{font-size:17px;font-weight:700}',
 	'.nm-page .nm-home-big{font-size:26px;font-weight:700;letter-spacing:.2px;word-break:break-all}',
 	'.nm-page .nm-home-info{display:grid;gap:7px;font-size:13px;padding:8px 0}',
