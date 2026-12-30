@@ -4,7 +4,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r16
+- `luci-app-network-manager` 0.1.0-r17
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
@@ -86,3 +86,11 @@ WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog 
 - 页头和页底都有进入高级网络的入口；高级网络页头为“高级网络”，有“← 返回常用版”按钮，保留原来的六个专业标签：本地网络 / WAN 上网 / IPv6 / 网桥与端口 / 防火墙 / DNS，并加了一条“这些设置会影响网络连通性”的说明。
 - 高级页不再展示旧统计卡；两套视图共用 pending 确认、回滚、外部修改冲突与运行时警告提示。刷新不改变当前模式；在高级页切换标签后返回常用版即可回到首屏。
 - 交互回归（真机）：默认页 tabs=0、stats=0；桌面和 390px 宽视口均无横向溢出；从常用版打开“修改家庭网络”“修改上网设置”弹窗正常；从常用版添加地址预留→pending 确认→在高级网络删除→确认→返回常用版，全程无 pageerror；六标签高级页仍可进入，返回后首页正常。截图存于 workspace `.screenshots/nm-home*.png`。
+
+
+## 布局修复（0.1.0-r17，2026-12-30）
+
+- 问题：`.nm-page` 只写了 `max-width:1180px;margin:0 auto`，而 LuCI 的 `#maincontent → .container → #view` 是 flex 列容器，块宽度被内容收缩；常用版卡片较少时整页缩成中间约 590px 的一块，两侧大片留白。
+- 修复：`.nm-page{width:100%;max-width:1320px;margin:0 auto;min-width:0}` 撑满内容区；页头 `.nm-head` 改为与页面一致的卡片样式（白底、圆角、内边距，标题 22px 并清除旧 h2 背景/内边距）；卡片底部操作按钮用 `margin-top:auto` 对齐。
+- 真机测量（r17，1440×1100）：`.nm-page` 1192px（x=228，与内容区一致），三张卡片各 387px 一行排开，`documentElement.scrollWidth == clientWidth`；1280 宽 1032px/三列 333px；1024 宽 776px/两列 380px 后换行；390 宽 358px/单列，无横向溢出。高级网络页同为 1192px，六标签正常。
+- 截图：`.screenshots/nm-layout-desktop.png`、`nm-layout-tablet.png`、`nm-layout-mobile.png`、`nm-layout-advanced.png`。
