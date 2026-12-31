@@ -4,7 +4,7 @@ Standalone LuCI application for the independent `network.manager` backend. It do
 
 ## Package
 
-- `luci-app-network-manager` 0.1.0-r17
+- `luci-app-network-manager` 0.1.0-r18
 - Depends: `luci-base` + `network-manager` (from `cookie-packages`)
 - Uses the same LuCI session/appearance but has its own menu entry: **Network → Network Manager**
 
@@ -94,3 +94,21 @@ WAN table offers **编辑** on `wan`/`wan2`; `wan6` stays read-only. The dialog 
 - 修复：`.nm-page{width:100%;max-width:1320px;margin:0 auto;min-width:0}` 撑满内容区；页头 `.nm-head` 改为与页面一致的卡片样式（白底、圆角、内边距，标题 22px 并清除旧 h2 背景/内边距）；卡片底部操作按钮用 `margin-top:auto` 对齐。
 - 真机测量（r17，1440×1100）：`.nm-page` 1192px（x=228，与内容区一致），三张卡片各 387px 一行排开，`documentElement.scrollWidth == clientWidth`；1280 宽 1032px/三列 333px；1024 宽 776px/两列 380px 后换行；390 宽 358px/单列，无横向溢出。高级网络页同为 1192px，六标签正常。
 - 截图：`.screenshots/nm-layout-desktop.png`、`nm-layout-tablet.png`、`nm-layout-mobile.png`、`nm-layout-advanced.png`。
+
+
+## 高级网络界面重构（0.1.0-r18，2027-01-01）
+
+用户反馈 Wi‑Fi 与常用版已经足够简洁，但高级功能仍偏复杂、难理解。本轮参考消费级与专业网络产品（eero、Google Home / Nest Wifi、华硕、Firewalla、UniFi、GL.iNet、LuCI、TP-Link Omada、Synology SRM）以及通用可用性规则（按任务命名、场景预设、渐进披露、默认值可见、影响说明、撤销优先），只重构前端信息架构与文案；后端 network-manager r29、RPC 契约与事务/回滚/冲突机制不变。
+
+- **六个用途导航卡**替代下划线标签：家庭网络（地址分配与固定 IP）/ 上网设置（宽带连接与线路优先级）/ IPv6 / 网口与网桥 / 安全与转发 / DNS。每个分区先给一句说明、状态卡与常用操作，术语和原始字段收进“技术细节”折叠。
+- **本地网络**：主网络改为大号地址 + 人类可读的地址范围/租期/DNS/Wi‑Fi 名称；固定地址表去掉 UCI section、名称统一为“固定地址”；租约表折叠；主网络与额外网段弹窗支持“输入路由器地址后自动建议地址池”，地址池/租期/DHCP/DNS/安全区域收进“更多选项”。
+- **WAN**：每条线路一张状态卡（上网方式、当前 IP、网关、DNS、PPPoE 账号与密码状态）；只读的 wan6 只在注释和 IPv6 页出现；`metric` 不再直露，改为“多线路优先级”预设（自动 / 主线路 10 / 备用线路 20 / 自定义），数值留在技术细节。
+- **网口与网桥**：物理端口改为端口卡（链路、速率与全双工、用途、归属）；端口角色弹窗改成三张后果清晰的选择卡；网桥表改为“包含的网口 / 其他接入 / 供哪些网络使用”；VLAN 子接口收进“专业人员”折叠。
+- **安全与转发**：按使用频率重排为端口转发 → 外网完全访问（DMZ）→ 安全区域；规则用“外网 TCP 3389 → 192.168.105.172:3389”表达；DMZ 改为独立弹窗并从设备列表选设备；安全区域改为卡片摘要（设备访问路由器允许/不允许、共享上网、是否可上网），编辑弹窗提供“家庭/可信网络、访客/IoT（推荐）、自定义”模板，并把 ACCEPT/REJECT/DROP 显示为允许（放行）/拒绝（返回错误）/丢弃（不回应）。
+- **DNS**：三张单选卡（自动 / 自定义 / 加密 DNS）替代下拉框，选中后才显示字段；DoH 用 Cloudflare / Google / Quad9 / 自定义服务商预设，原始 URL 与引导 DNS 只在自定义时出现。
+- **IPv6**：上游与家庭两张状态卡 + 一个总开关；前缀长度、自动分配地址（SLAAC）、DHCPv6 收进“高级选项”。
+- **弹窗统一**：一句目的 + 一句“影响”替代长警告；端口转发提供 SSH 22 / RDP 3389 / HTTP 80 / HTTPS 443 常用服务快速填充；端口转发、DMZ、固定地址均可从在线设备或固定地址列表选择目标并自动填入 IP/MAC；主按钮统一为“保存并确认”。
+- **交互修复**：LuCI 全局按钮高度会压扁多行导航与操作按钮，r18 对 `.nm-adv-nav-item` 与 `.nm-home-action` 显式 `height:auto`；确认后新增 `pollAfterConfirm` 轮询等待后端清理完成再刷新；任务横幅名称改为中文（自动/自定义/加密 DNS、固定地址、安全区域等）并修正空格。
+- **真机验证**（192.168.105.1，OpenWrt 25.12 / PonWrt，UI r18 + 后端 r29）：Playwright 1440×1000、1280×900、1024×900、390×844 下六个分区均无横向溢出、无 pageerror，导航卡与常用操作按钮高度 65px 不再裁切；可见文本不含 ACCEPT/REJECT/DROP/MASQ/mtu_fix/metric/ip6assign/cfg0 等原词（均收在技术细节）。真实保存流程：固定地址添加→确认→删除→确认、端口转发（RDP 预设 + 设备选择）添加→确认→删除→确认、DNS 自定义 1.1.1.1→确认→自动→确认全部成功；测试后 network/dhcp/firewall 哈希恢复 `ac9c8614…` / `7366aebb…` / `ea5216f7…`，revision `613eff…`，task null，无残留 nmhost。
+- **截图**：workspace `.screenshots/` 下 `nm-adv2-home.png`、`nm-adv2-local.png`、`nm-adv2-wan.png`、`nm-adv2-ipv6.png`、`nm-adv2-ports.png`、`nm-adv2-security.png`、`nm-adv2-dns.png`、`nm-adv2-dialog-zone.png`、`nm-adv2-dialog-redirect.png`、`nm-adv2-dns-doh.png`、`nm-adv2-mobile-local.png`、`nm-adv2-pending.png`。
+- **未覆盖**：仅改前端。本轮真机保存了固定地址、端口转发、DNS；主网络/额外网段/网桥/VLAN/端口角色/安全区域/DoH/IPv6 的写路径沿用 r17/r29 完全相同的 RPC 与参数，未逐一重新保存（区域模板、DNS 服务商预设与各字段映射已在浏览器中验证）。后端能力边界不变：无 mwan3、无逐条防火墙规则、无 UPnP、无 IPv6 端口转发、VLAN 为 802.1Q 子接口而非 bridge-vlan filtering。
