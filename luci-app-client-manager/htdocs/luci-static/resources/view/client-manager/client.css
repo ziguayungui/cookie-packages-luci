@@ -32,8 +32,8 @@
 .cm .cm-tools input, .cm .cm-tools select, .cm .cm-field input { min-width: 0; max-width: 100%; width: auto; margin: 0; height: 2.5rem; border: 1px solid var(--cm-line); border-radius: .55rem; padding: 0 .75rem; font-size: .91rem; }
 .cm .cm-tools input { flex: 1 1 15rem; }
 .cm .cm-tools select { padding-right: 2rem; }
-.cm .cm-list { border: 1px solid var(--cm-line); border-radius: .85rem; overflow: hidden; }
-.cm .cm-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(0, 1fr) 5rem 9rem; align-items: center; gap: .85rem; padding: .95rem 1rem; }
+.cm .cm-list { margin-top: .75rem; border: 1px solid var(--cm-line); border-radius: .85rem; overflow: hidden; }
+.cm .cm-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1fr) 7.5rem 4.75rem 9rem; align-items: center; gap: .85rem; padding: .95rem 1rem; }
 .cm .cm-row + .cm-row { border-top: 1px solid var(--cm-line); }
 .cm .cm-head { background: rgba(120, 140, 160, .065); font-size: .86rem; color: var(--cm-muted); padding-block: .65rem; }
 .cm .cm-head span:last-child { text-align: right; min-width: 8.5rem; }
@@ -54,11 +54,19 @@
 .cm .cm-field { display: block; margin: .75rem 0; }
 .cm .cm-field input { display: block; margin-top: .3rem; width: 100%; }
 .cm .cm-clock { display: block; color: var(--cm-accent); font-size: 2rem; font-variant-numeric: tabular-nums; margin: .7rem 0; }
-@media (max-width: 990px) {
+.cm .cm-type, .cm .cm-local { display: inline-block; margin: .2rem .35rem .2rem 0; padding: .08rem .42rem; border-radius: .35rem; font-size: .8rem; line-height: 1.5; }
+.cm .cm-type { background: var(--cm-wash); color: var(--cm-accent); font-weight: 600; }
+.cm .cm-local { background: rgba(120, 140, 160, .1); color: var(--cm-muted); }
+.cm .cm-rate { font-size: .86rem; font-variant-numeric: tabular-nums; line-height: 1.6; }
+.cm .cm-rate span { display: block; }
+.cm .cm-down { color: var(--cm-accent); }
+.cm .cm-rate .cm-sub { font-size: .78rem; }
+@media (max-width: 1110px) {
 	.cm .cm-head { display: none; }
 	.cm .cm-row:not(.cm-head) { grid-template-columns: minmax(0, 1fr) auto; gap: .45rem .75rem; }
 	.cm .cm-row .cm-state { grid-area: 1 / 2; text-align: right; }
-	.cm .cm-row .cm-actions { grid-area: 3 / 1 / 4 / 3; }
+	.cm .cm-row .cm-actions { grid-area: 3 / 2; }
+	.cm .cm-row .cm-rate { grid-area: 3 / 1; }
 	.cm .cm-row .cm-connection { text-align: right; max-width: 35vw; }
 }
 @media (max-width: 610px) {
@@ -69,6 +77,11 @@
 	.cm .cm-tools select { flex: 1 1 6rem; }
 	.cm .cm-info { grid-template-columns: 5.4em minmax(0, 1fr); }
 	.cm .cm-actions { gap: .45rem; }
+}
+@media (max-width: 455px) {
+	.cm .cm-row:not(.cm-head) { padding: .75rem; }
+	.cm .cm-row .cm-rate { grid-area: 3 / 1 / 4 / 3; display: flex; gap: .25rem .65rem; align-items: center; flex-wrap: wrap; }
+	.cm .cm-row .cm-actions { grid-area: 4 / 1 / 5 / 3; }
 }
 @media (prefers-color-scheme: dark) {
 	.cm { --cm-accent: #42b5a8; --cm-muted: #8998a8; --cm-alert: #d9833f; }

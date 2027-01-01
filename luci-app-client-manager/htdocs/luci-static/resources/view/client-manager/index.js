@@ -62,6 +62,45 @@ async function run(body, error, fn) {
 	}
 }
 
+const samplePeriod = 5000;
+const sampleLimit = 3 * samplePeriod;
+const sourceLabel = c => c.traffic && c.traffic.source === 'port' ? '端口合计' :
+	c.traffic && c.traffic.source === 'station' ? '无线单终端' : '暂无计数';
+const typeOrigin = c => c.type_source === 'user' ? '根据手填型号推测' : c.type_source === 'hostname' ? '根据主机名推测' : '';
+
+function validSample(t) {
+	return t && ['station', 'port'].includes(t.source) && t.id && Number.isSafeInteger(t.sampled_ms) && t.sampled_ms >= 0 &&
+		[t.rx_bytes, t.tx_bytes].every(v => typeof v === 'string' && /^[0-9]{1,20}$/.test(v));
+}
+
+function speed(bytes, ms) {
+	let value = Number(bytes) * 1000 / ms;
+	if (value > 0 && value < 0.1) return '<0.1 B/s';
+	const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+	let i = 0;
+	while (value >= 1000 && i < units.length - 1) { value /= 1000; i++; }
+	return +value.toFixed(value < 100 ? 1 : 0) + ' ' + units[i];
+}
+
+function rates(prev, next) {
+	if (!validSample(prev) || !validSample(next) || prev.source !== next.source || prev.id !== next.id || typeof BigInt !== 'function') return null;
+	const ms = next.sampled_ms - prev.sampled_ms;
+	if (ms <= 0 || ms > sampleLimit) return null;
+	// Subtract counters as integers before converting the interval delta to Number.
+	const rx = BigInt(next.rx_bytes) - BigInt(prev.rx_bytes);
+	const tx = BigInt(next.tx_bytes) - BigInt(prev.tx_bytes);
+	if (rx < 0 || tx < 0) return null;
+	return { up: speed(rx, ms), down: speed(tx, ms) };
+}
+
+function rateCell(c) {
+	return box('cm-rate', [
+		E('span', { class: 'cm-up', title: '上传' }, [text('↑ ' + (c.rate ? c.rate.up : '—'))]),
+		E('span', { class: 'cm-down', title: '下载' }, [text('↓ ' + (c.rate ? c.rate.down : '—'))]),
+		sub(sourceLabel(c))
+	]);
+}
+
 function details(c, refresh) {
 	const fields = [['alias', '备注', c.alias], ['manufacturer', '厂商', c.manufacturer], ['model', '型号', c.model_override]];
 	const inputs = fields.map(([name, label, value]) => {
@@ -69,9 +108,11 @@ function details(c, refresh) {
 		input.value = value || '';
 		return input;
 	});
-	const rows = [ ['设备状态', states[c.status]], ['主机名', c.hostname], ['MAC 地址', c.mac], ['IPv4', c.ipv4.join('、')], ['IPv6', c.ipv6.join('、')],
+	const rows = [ ['设备状态', states[c.status]], ['设备类型', [c.device_type || '未识别', typeOrigin(c)].filter(Boolean).join(' · ')], ['主机名', c.hostname], ['MAC 地址', c.mac + (c.local_mac ? '（本地管理，可能是随机地址）' : '')], ['IPv4', c.ipv4.join('、')], ['IPv6', c.ipv6.join('、')],
 		['固定地址', c.reserved_ip], ['网络', c.network], ['连接方式', links[c.connection]], ['端口', c.port] ];
 	if (c.connection === 'wifi') rows.push(['无线网络', c.ssid], ['频段', c.band], ['信号', c.signal == null ? '' : c.signal + ' dBm']);
+	rows.push(['上传 / 下载', c.rate ? c.rate.up + ' / ' + c.rate.down : '—'], ['采样来源', sourceLabel(c)]);
+	if (c.traffic) rows.push(['统计范围', c.traffic.source === 'port' ? '整个端口，可能包含其他设备及内网流量，不代表本机精确速率。' : '无线单终端链路，包含内网流量。']);
 	rows.push(['最近出现', date(c.last_seen)], ['租约到期', date(c.expires)], [c.vendor_source === 'oui' ? '网卡登记单位' : '厂商', c.vendor], ['型号', model(c)]);
 	const error = errorBox();
 	const save = () => run(body, error, async () => {
@@ -84,7 +125,7 @@ function details(c, refresh) {
 		close();
 		await refresh('设备资料已保存');
 	});
-	const nodes = [info(rows)];
+	const nodes = [sub('详情为打开时的快照，关闭后恢复原采样设置。'), info(rows)];
 	if (writable()) {
 		nodes.push(E('strong', {}, '编辑设备资料'), sub('每项最多 128 字节。清空厂商或型号可恢复自动识别。'));
 		fields.forEach(([, label], i) => nodes.push(E('label', { class: 'cm-field' }, [text(label), inputs[i]])));
@@ -191,6 +232,8 @@ function pending(tx, remain, remove, refresh) {
 
 function row(c, refresh) {
 	const identity = [E('strong', {}, [text(title(c))]), box('cm-sub cm-mono', [text(c.mac)])];
+	if (c.device_type) identity.push(E('span', { class: 'cm-type', title: typeOrigin(c) }, [text(c.device_type + (typeOrigin(c) ? ' · 推测' : ''))]));
+	if (c.local_mac) identity.push(E('span', { class: 'cm-local', title: '本地管理的 MAC 地址，可能是随机地址' }, '本地 MAC'));
 	const description = [vendor(c), model(c)].filter(Boolean).join(' · ');
 	if (description) identity.push(sub(description));
 	const addresses = [box('cm-mono', [text(c.ipv4.join('、') || (c.ipv6.length ? '仅 IPv6' : ''))])];
@@ -198,7 +241,7 @@ function row(c, refresh) {
 	const connection = c.connection === 'wifi' ? [c.ssid, c.band] : [c.port, c.network];
 	return E('div', { class: 'cm-row', 'data-mac': c.mac }, [box('', identity), box('', addresses),
 		box('cm-connection', [text(links[c.connection]), sub(connection.filter(Boolean).join(' · '))]),
-		box('cm-state cm-' + c.status, [text(states[c.status])]),
+		rateCell(c), box('cm-state cm-' + c.status, [text(states[c.status])]),
 		actions(button('details', '详情', () => details(c, refresh)), ...(writable() ? [button('reservation', '固定 IP', () => reservation(c, refresh))] : []))]);
 }
 
@@ -213,13 +256,21 @@ return view.extend({
 	handleReset: null,
 	render: function() {
 		let data = [], reserved = false, loaded = false;
+		let auto = true, sampledAt = null, lastAttempt = 0;
+		const toggle = button('toggle-auto', '暂停自动刷新', () => {
+			auto = !auto;
+			toggle.textContent = auto ? '暂停自动刷新' : '恢复自动刷新';
+			toggle.setAttribute('aria-pressed', String(!auto));
+			if (auto) refresh();
+		});
+		toggle.setAttribute('aria-pressed', 'false');
 		const metrics = box('cm-metrics');
 		const list = box('cm-list');
 		const notice = E('div', { class: 'cm-sub', role: 'status' });
 		const warning = errorBox();
 		const count = box('cm-sub');
 		const reload = button('refresh', '刷新', () => refresh());
-		const search = E('input', { type: 'search', name: 'search', 'aria-label': '搜索设备', placeholder: '搜索设备、厂商、型号、IP 或 MAC', input: draw });
+		const search = E('input', { type: 'search', name: 'search', 'aria-label': '搜索设备', placeholder: '搜索名称、类型、厂商、型号、IP 或 MAC', input: draw });
 		const state = select('status', '全部状态', states, () => { reserved = false; draw(); });
 		const link = select('connection', '全部连接', links, draw);
 		function reset() {
@@ -230,23 +281,37 @@ return view.extend({
 		function draw() {
 			const query = search.value.trim().toLowerCase();
 			const filtered = data.filter(c => (!reserved || c.reserved_ip) && (!state.value || c.status === state.value) &&
-				(!link.value || c.connection === link.value) && [c.mac, c.mac.replace(/:/g, ''), c.hostname, c.alias, c.vendor, c.model, c.ssid, c.port, c.network, c.reserved_ip, ...c.ipv4, ...c.ipv6].join(' ').toLowerCase().includes(query));
+				(!link.value || c.connection === link.value) && [c.mac, c.mac.replace(/:/g, ''), c.hostname, c.alias, vendor(c), model(c), c.device_type, typeOrigin(c), c.local_mac ? '本地 MAC' : '', sourceLabel(c), c.ssid, c.port, c.network, c.reserved_ip, ...c.ipv4, ...c.ipv6].join(' ').toLowerCase().includes(query));
 			count.textContent = '显示 ' + filtered.length + ' / ' + data.length;
 			for (const el of metrics.children)
 				el.setAttribute('aria-pressed', String(el.dataset.filter === (reserved ? 'reserved' : state.value)));
-			const rows = [box('cm-row cm-head', ['设备', 'IPv4 地址', '接入方式', '状态', '操作'].map(name => E('span', {}, name)))];
+			const rows = [box('cm-row cm-head', ['设备', 'IPv4 地址', '接入方式', '上传 / 下载', '状态', '操作'].map(name => E('span', {}, name)))];
 			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh)));
 			else rows.push(box('cm-empty', !loaded ? '暂无可用数据' : data.length ? '没有符合条件的设备' : '暂未发现设备'));
 			list.replaceChildren(...rows);
 		}
-		async function refresh(message) {
+		function blocked() {
+			const modal = document.querySelector('.cm-dialog');
+			return document.hidden || !root.isConnected || document.body.classList.contains('modal-overlay-active') || (modal && modal.getClientRects().length);
+		}
+		function invalidate() {
+			sampledAt = null;
+			data.forEach(c => c.rate = null);
+		}
+		async function refresh(message, background = false) {
 			if (reload.disabled) return;
 			reload.disabled = true;
-			notice.textContent = '正在读取设备信息…';
+			lastAttempt = performance.now();
+			if (!background) notice.textContent = '正在读取设备信息…';
 			try {
-				const result = check(await clients());
+				const response = await clients();
+				if (background && (!auto || blocked())) return;
+				const result = check(response);
 				if (!Array.isArray(result.clients)) throw new Error('设备列表格式异常');
-				data = result.clients;
+				const now = performance.now();
+				const prev = sampledAt !== null && now - sampledAt <= sampleLimit ? new Map(data.map(c => [c.mac, c.traffic])) : new Map();
+				sampledAt = now - lastAttempt <= sampleLimit ? now : null;
+				data = result.clients.map(c => Object.assign({}, c, { rate: sampledAt === null ? null : rates(prev.get(c.mac), c.traffic) }));
 				loaded = true;
 				warning.textContent = (result.warnings || []).join('；');
 				metrics.replaceChildren(...[['', '全部设备'], ['online', '在线'], ['recent', '近期活跃'], ['reserved', '固定 IP']].map(([filter, label]) => {
@@ -259,16 +324,25 @@ return view.extend({
 				}));
 				notice.textContent = (message ? message + ' · ' : '') + '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
 			} catch (e) {
+				invalidate();
 				warning.textContent = e.message;
 				notice.textContent = loaded ? '刷新失败，当前显示上次数据' : '读取失败，请重试';
 			} finally {
 				reload.disabled = false;
-				draw();
+				if (!background || (auto && !blocked())) draw();
 			}
 		}
 		const root = box('cm', [E('link', { rel: 'stylesheet', href: L.resource('view/client-manager/client.css') }),
-			box('cm-bar', [box('', [E('h2', { class: 'cm-title' }, '设备管理'), notice]), reload]), warning, metrics,
-			box('cm-tools', [search, state, link, button('reset', '重置', reset), count]), list]);
+			box('cm-bar', [box('', [E('h2', { class: 'cm-title' }, '设备管理'), notice]), box('cm-bar', [toggle, reload])]), warning, metrics,
+			box('cm-tools', [search, state, link, button('reset', '重置', reset), count]),
+			sub('每 5 秒采样，↑ 上传、↓ 下载。端口合计可能包含其他设备和内网流量，不代表单台设备速率；无线为单终端链路。— 表示样本不足或不可用。'), list]);
+		const timer = setInterval(() => {
+			if (!root.isConnected) { clearInterval(timer); return; }
+			if (blocked()) return;
+			const now = performance.now();
+			if (sampledAt !== null && now - sampledAt > sampleLimit) { invalidate(); draw(); }
+			if (auto && now - lastAttempt >= samplePeriod - 50) refresh(null, true);
+		}, 1000);
 		refresh();
 		return root;
 	}
