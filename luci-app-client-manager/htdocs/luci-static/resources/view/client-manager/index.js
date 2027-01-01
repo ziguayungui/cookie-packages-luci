@@ -67,8 +67,8 @@ async function run(body, error, fn) {
 const samplePeriod = 5000;
 const sampleLimit = 3 * samplePeriod;
 const filterStates = { online: '在线', recent: '近期活跃', offline: '离线', unknown: '未知' };
-const sourceLabel = c => c.traffic && c.traffic.source === 'port' ? '端口合计' :
-	c.traffic && c.traffic.source === 'station' ? '无线单终端' : '暂无计数';
+const sourceLabel = c => c.traffic && c.traffic.source === 'station' ? '无线单终端' :
+	c.connection === 'wired' ? '未按设备统计' : '暂无计数';
 const typeOrigin = c => ({ manual: '手动分类', user: '根据手填型号推测', hostname: '根据主机名推测', dhcp: '根据 DHCP 厂商类别推测' })[c.type_source] || '';
 const icons = {
 	'手机': 'M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM10 5h4m-3 14h2',
@@ -97,7 +97,7 @@ function icon(type) {
 }
 
 function validSample(t) {
-	return t && ['station', 'port'].includes(t.source) && t.id && Number.isSafeInteger(t.sampled_ms) && t.sampled_ms >= 0 &&
+	return t && t.source === 'station' && t.id && Number.isSafeInteger(t.sampled_ms) && t.sampled_ms >= 0 &&
 		[t.rx_bytes, t.tx_bytes].every(v => typeof v === 'string' && /^[0-9]{1,20}$/.test(v));
 }
 
@@ -138,11 +138,11 @@ function drawRanking(container, data, expanded, onToggle) {
 	const measured = data.filter(c => c.rate && Number.isFinite(c.rate.totalBps) && !c.pauseOnly)
 		.slice().sort((a, b) => b.rate.totalBps - a.rate.totalBps || title(a).localeCompare(title(b)) || a.mac.localeCompare(b.mac));
 	const head = box('cm-rank-head', [
-		box('', [E('strong', {}, '实时流量排行'), sub('按上传 + 下载总速率排序 · 仅当前采样')]),
+		box('', [E('strong', {}, '实时流量排行'), sub('按上传 + 下载总速率排序 · 当前仅 Wi-Fi 单终端采样')]),
 		...(measured.length > 5 ? [button('toggle-rank', expanded ? '收起' : '显示全部 ' + measured.length + ' 台', onToggle, 'cm-small')] : [])
 	]);
 	if (!measured.length) {
-		container.replaceChildren(head, box('cm-rank-empty', [text('当前没有可排行的实时速率（等待采样，或设备离线、缺少计数来源）。')]));
+		container.replaceChildren(head, box('cm-rank-empty', [text('当前没有可排行的 Wi-Fi 单终端速率（等待采样或无线设备离线）；有线端口总量不计入本排行。')]));
 		return;
 	}
 	const max = measured[0].rate.totalBps;
@@ -179,7 +179,8 @@ function details(c, refresh) {
 		['固定地址', c.reserved_ip], ['网络', c.network], ['连接方式', links[c.connection]], ['端口', c.port] ];
 	if (c.connection === 'wifi') rows.push(['无线网络', c.ssid], ['频段', c.band], ['信号', c.signal == null ? '' : c.signal + ' dBm']);
 	rows.push(['上传 / 下载', c.rate ? c.rate.up + ' / ' + c.rate.down : '—'], ['采样来源', sourceLabel(c)]);
-	if (c.traffic) rows.push(['统计范围', c.traffic.source === 'port' ? '整个端口，可能包含其他设备及内网流量，不代表本机精确速率。' : '无线单终端链路，包含内网流量。']);
+	if (c.traffic && c.traffic.source === 'station') rows.push(['统计范围', '无线单终端链路，包含局域网与链路层流量，不等同于互联网用量。']);
+	else if (c.connection === 'wired') rows.push(['统计范围', '当前版本不提供有线单设备实时流量，不使用端口合计估算。']);
 	rows.push(['首次发现', date(c.first_seen)], ['最近出现', date(c.last_seen)], ['记录状态', c.archived ? '历史记录（当前未探测到）' : '当前设备'], ['租约到期', date(c.expires)], [c.vendor_source === 'oui' ? '网卡登记单位' : '厂商', c.vendor], ['型号', model(c)]);
 	const error = errorBox();
 	const save = () => run(body, error, async () => {
@@ -549,7 +550,7 @@ return view.extend({
 			box('cm-bar', [box('', [E('h2', { class: 'cm-title' }, '设备管理'), notice]), box('cm-bar', [toggle, reload])]), warning, metrics,
 			ranking, box('cm-tools', [search, state, link, filterPaused, button('reset', '重置', reset), count]), accessWarning,
 			historyNote,
-			sub('每 5 秒采样，↑ 上传、↓ 下载。端口合计可能包含其他设备和内网流量，不代表单台设备速率；无线为单终端链路。— 表示样本不足或不可用。'), list]);
+			sub('每 5 秒采样，↑ 上传、↓ 下载。当前仅对 Wi-Fi 单终端计数，包含局域网与链路层流量，不等同于互联网用量；有线设备不再用端口合计估算，显示“未按设备统计”。— 表示样本不足或不可用。'), list]);
 		const timer = setInterval(() => {
 			if (!root.isConnected) { clearInterval(timer); return; }
 			if (blocked()) return;
