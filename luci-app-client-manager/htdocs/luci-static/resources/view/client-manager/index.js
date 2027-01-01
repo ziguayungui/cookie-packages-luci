@@ -350,7 +350,7 @@ function accessDialog(c, resume, refresh) {
 function row(c, refresh, pauses, onKnown) {
 	const identity = [box('cm-name', [icon(c.device_type), E('strong', {}, [text(title(c))])]), box('cm-sub cm-mono', [text(c.mac)])];
 	if (c.is_new) identity.push(E('span', { class: 'cm-new-badge', title: '首次发现，尚未确认' }, [text('新设备')]));
-	if (c.archived) identity.push(E('span', { class: 'cm-history-badge', title: '来自持久历史，当前未在局域网数据源中探测到' }, [text('历史记录')]));
+	if (c.archived) identity.push(E('span', { class: 'cm-history-badge', title: '当前未在局域网实时来源中探测到，仍保留记录或配置' }, [text('历史记录')]));
 	if (c.device_type) identity.push(E('span', { class: 'cm-type', title: typeOrigin(c) }, [text(c.device_type + (c.type_source === 'manual' ? ' · 手动' : typeOrigin(c) ? ' · 推测' : ''))]));
 	if (c.local_mac) identity.push(E('span', { class: 'cm-local', title: '本地管理的 MAC 地址，可能是随机地址' }, '本地 MAC'));
 	if (c.is_new && writable() && onKnown) identity.push(button('known', '标记已知', () => onKnown(c), 'cm-link'));
@@ -548,7 +548,7 @@ return view.extend({
 				historyInfo = result.history || null;
 				warning.textContent = (result.warnings || []).join('；');
 				if (historyInfo && historyInfo.enabled === true)
-					historyNote.textContent = '当前设备是本次检测到的设备；历史记录是曾经出现、本次未检测到的设备，不代表已删除。历史最多保留 ' + historyInfo.retention_days + ' 天、' + historyInfo.max_devices + ' 台，只记录出现信息，不保存流量历史。首次启用时，已有设备作为已知基线。';
+					historyNote.textContent = '当前设备是本次实时来源检测到的设备；历史记录是当前未探测到、仍保留信息的设备，不代表已删除。历史最多保留 ' + historyInfo.retention_days + ' 天、' + historyInfo.max_devices + ' 台，只记录出现信息，不保存流量历史。首次启用时，已有设备作为已知基线。';
 				else
 					historyNote.textContent = '设备历史暂不可用，当前仅显示即时设备；已有业务配置不受影响。';
 				metrics.replaceChildren(...[['current', '当前设备'], ['online', '在线'], ['new', '新设备'], ['history', '历史记录'], ['reserved', '固定 IP']].map(([filter, label]) => {
