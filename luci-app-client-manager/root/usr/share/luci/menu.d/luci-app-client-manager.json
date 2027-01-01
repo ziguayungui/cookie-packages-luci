@@ -1,0 +1,8 @@
+{
+	"admin/network/client-manager": {
+		"title": "设备管理",
+		"order": 93,
+		"action": { "type": "view", "path": "client-manager/index" },
+		"depends": { "acl": [ "luci-app-client-manager" ] }
+	}
+}

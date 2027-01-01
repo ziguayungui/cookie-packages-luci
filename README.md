@@ -1,6 +1,6 @@
 # OpenWrt LuCI Packages
 
-Reusable LuCI integration packages. `luci-app-wifi-manager` is the Wi-Fi management frontend; `luci-app-network-manager` is an independent network management frontend. Both run inside LuCI and use separate backends (`wifi.manager` and `network.manager`).
+Reusable LuCI integration packages. `luci-app-wifi-manager` is the Wi-Fi management frontend; `luci-app-network-manager` is an independent network management frontend. `luci-app-client-manager` adds a device-centric view and reuses Network Manager for DHCP reservations.
 
 ## Packages
 
@@ -8,8 +8,9 @@ Reusable LuCI integration packages. `luci-app-wifi-manager` is the Wi-Fi managem
 | --- | --- |
 | `luci-app-wifi-manager` | Network → Wi-Fi Manager: Radio settings and Wi-Fi interface CRUD inside LuCI, with confirmation and rollback |
 | `luci-app-network-manager` | Network → Network Manager: network overview and main LAN/DHCP editing, with a durable confirm/rollback banner |
+| `luci-app-client-manager` | Network → 设备管理: LAN devices, DHCP, adapter vendor, model hints, local labels and fixed IPv4 addresses |
 
-Dependency: `luci-base` + `wifi-manager` from `cookie-packages`. It does not depend on the discontinued standalone `wifi-manager-ui`.
+Wi-Fi Manager dependency: `luci-base` + `wifi-manager` from `cookie-packages`. It does not depend on the discontinued standalone `wifi-manager-ui`.
 
 ## Radio parameters (matches the requested GL.iNet-style model)
 
