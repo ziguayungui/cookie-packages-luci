@@ -1,15 +1,17 @@
 {
 	"luci-app-client-manager": {
-		"description": "View clients, edit device profiles and manage DHCP reservations",
+		"description": "View clients, edit device profiles and manage DHCP reservations and temporary internet pauses",
 		"read": {
 			"ubus": {
 				"client.manager": [ "overview" ],
+				"client.access": [ "status" ],
 				"network.manager": [ "overview" ]
 			}
 		},
 		"write": {
 			"ubus": {
 				"client.manager": [ "save_profile" ],
+				"client.access": [ "set_pause" ],
 				"network.manager": [ "save_reservation", "delete_reservation", "confirm", "rollback" ]
 			}
 		}

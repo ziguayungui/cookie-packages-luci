@@ -5,7 +5,9 @@
 
 // SPDX-License-Identifier: MIT
 const clients = rpc.declare({ object: 'client.manager', method: 'overview' });
-const profile = rpc.declare({ object: 'client.manager', method: 'save_profile', params: ['mac', 'alias', 'manufacturer', 'model'] });
+const profile = rpc.declare({ object: 'client.manager', method: 'save_profile', params: ['mac', 'alias', 'manufacturer', 'model', 'category'] });
+const accessStatus = rpc.declare({ object: 'client.access', method: 'status', nobatch: true });
+const setPause = rpc.declare({ object: 'client.access', method: 'set_pause', params: ['mac', 'seconds'] });
 const overview = rpc.declare({ object: 'network.manager', method: 'overview' });
 const reserve = rpc.declare({ object: 'network.manager', method: 'save_reservation', params: ['section', 'base_revision', 'name', 'mac', 'ip'] });
 const release = rpc.declare({ object: 'network.manager', method: 'delete_reservation', params: ['section', 'base_revision'] });
@@ -20,7 +22,7 @@ const actions = (...buttons) => box('cm-actions', buttons);
 const close = () => ui.hideModal();
 const writable = () => L.hasViewPermission();
 const date = stamp => stamp > 0 ? new Date(stamp * 1000).toLocaleString('zh-CN', { hour12: false }) : '—';
-const title = c => c.alias || c.hostname || model(c) || vendor(c) || '未命名设备';
+const title = c => c.pauseOnly ? '暂无设备记录' : c.alias || c.hostname || model(c) || vendor(c) || '未命名设备';
 const model = c => c.model ? c.model + (c.model_source === 'hostname' ? '（推测）' : '') : '';
 const vendor = c => c.vendor ? c.vendor + (c.vendor_source === 'oui' ? '（网卡登记）' : '') : '';
 const errorBox = () => E('div', { class: 'cm-error', role: 'alert' });
@@ -51,7 +53,7 @@ function dialog(label, nodes) {
 async function run(body, error, fn) {
 	if (body.hasAttribute('aria-busy')) return;
 	body.setAttribute('aria-busy', 'true');
-	const controls = body.querySelectorAll('button:not(:disabled), input:not(:disabled)');
+	const controls = body.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)');
 	controls.forEach(el => el.disabled = true);
 	error.textContent = '';
 	try { await fn(); }
@@ -66,7 +68,32 @@ const samplePeriod = 5000;
 const sampleLimit = 3 * samplePeriod;
 const sourceLabel = c => c.traffic && c.traffic.source === 'port' ? '端口合计' :
 	c.traffic && c.traffic.source === 'station' ? '无线单终端' : '暂无计数';
-const typeOrigin = c => c.type_source === 'user' ? '根据手填型号推测' : c.type_source === 'hostname' ? '根据主机名推测' : '';
+const typeOrigin = c => ({ manual: '手动分类', user: '根据手填型号推测', hostname: '根据主机名推测', dhcp: '根据 DHCP 厂商类别推测' })[c.type_source] || '';
+const icons = {
+	'手机': 'M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM10 5h4m-3 14h2',
+	'平板': 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM11 18h2',
+	'电脑': 'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Zm8 13v4m-5 0h10',
+	'电视': 'M4 6h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2Zm4-4 4 4 4-4M6 20l-1 2m13-2 1 2',
+	'存储': 'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+	'打印机': 'M6 8V3h12v5M6 17H3V8h18v9h-3m-12-3h12v7H6zM17 11h1',
+	'游戏机': 'M7 6h10c3 0 4 5 5 11q0 5-6-1H8q-6 6-6 1C3 11 4 6 7 6ZM6 11h4M8 9v4m7-1h.1m2-2h.1',
+	'摄像头': 'M4 6h9q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2Zm11 4 7-4v12l-7-4',
+	'智能家居': 'M2 11 12 2l10 9M5 9v12h14V9M8 13q4-3 8 0m-6 2q2-1.5 4 0m-2 2h.1',
+	'网络设备': 'M3 14h18v6H3zM6 14V8m12 6V8M6 17h1m3 0h1M9 6q3-3 6 0m-4 3q1-1 2 0',
+	'其他': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'
+};
+
+function icon(type) {
+	const ns = 'http://www.w3.org/2000/svg';
+	const svg = document.createElementNS(ns, 'svg');
+	const path = document.createElementNS(ns, 'path');
+	svg.setAttribute('viewBox', '0 0 24 24');
+	svg.setAttribute('aria-hidden', 'true');
+	svg.setAttribute('class', 'cm-icon');
+	path.setAttribute('d', icons[type] || icons['其他']);
+	svg.appendChild(path);
+	return svg;
+}
 
 function validSample(t) {
 	return t && ['station', 'port'].includes(t.source) && t.id && Number.isSafeInteger(t.sampled_ms) && t.sampled_ms >= 0 &&
@@ -102,6 +129,9 @@ function rateCell(c) {
 }
 
 function details(c, refresh) {
+	const category = E('select', { name: 'category' }, [E('option', { value: 'auto' }, '自动识别'),
+		...Object.keys(icons).map(key => E('option', { value: key }, key))]);
+	category.value = c.category || 'auto';
 	const fields = [['alias', '备注', c.alias], ['manufacturer', '厂商', c.manufacturer], ['model', '型号', c.model_override]];
 	const inputs = fields.map(([name, label, value]) => {
 		const input = E('input', { name, type: 'text', maxlength: 128, autocomplete: 'off', placeholder: label === '备注' ? '例如：客厅电视' : '留空使用识别结果' });
@@ -121,13 +151,14 @@ function details(c, refresh) {
 			if (/[\x00-\x1f\x7f]/.test(value) || new TextEncoder().encode(value).length > 128)
 				throw new Error(fields[i][1] + '不能包含控制字符，且不能超过 128 字节。');
 		});
-		check(await profile(c.mac, ...values));
+		check(await profile(c.mac, ...values, category.value));
 		close();
 		await refresh('设备资料已保存');
 	});
 	const nodes = [sub('详情为打开时的快照，关闭后恢复原采样设置。'), info(rows)];
 	if (writable()) {
 		nodes.push(E('strong', {}, '编辑设备资料'), sub('每项最多 128 字节。清空厂商或型号可恢复自动识别。'));
+		nodes.push(E('label', { class: 'cm-field' }, [text('设备分类'), category]));
 		fields.forEach(([, label], i) => nodes.push(E('label', { class: 'cm-field' }, [text(label), inputs[i]])));
 	}
 	nodes.push(error, actions(button('close', '关闭', close), ...(writable() ? [button('save-profile', '保存资料', save, 'cm-primary')] : [])));
@@ -230,19 +261,61 @@ function pending(tx, remain, remove, refresh) {
 	tick();
 }
 
-function row(c, refresh) {
-	const identity = [E('strong', {}, [text(title(c))]), box('cm-sub cm-mono', [text(c.mac)])];
-	if (c.device_type) identity.push(E('span', { class: 'cm-type', title: typeOrigin(c) }, [text(c.device_type + (typeOrigin(c) ? ' · 推测' : ''))]));
+function readPauses(result) {
+	const paused = check(result).paused;
+	if (!Array.isArray(paused)) throw new Error('无法读取暂停状态');
+	const map = new Map();
+	for (const entry of paused) {
+		if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(entry.mac) || !Number.isFinite(entry.remaining) || entry.remaining < 0)
+			throw new Error('暂停状态格式异常');
+		map.set(entry.mac.toLowerCase(), entry.remaining);
+	}
+	return map;
+}
+
+function accessDialog(c, resume, refresh) {
+	const error = errorBox();
+	const duration = E('select', { name: 'seconds' }, [900, 1800, 3600].map(seconds => E('option', { value: seconds }, (seconds / 60) + ' 分钟')));
+	const ack = E('input', { type: 'checkbox', name: 'not-admin' });
+	const nodes = [info([['设备', title(c)], ['MAC 地址', c.mac]])];
+	if (resume) nodes.push(box('cm-note', '解除这台设备的临时上网限制？'));
+	else nodes.push(E('label', { class: 'cm-field' }, [text('暂停时长'), duration]),
+		box('cm-note', '仅限制当前 WAN 出口的新转发流量，已加速的连接可能继续。局域网仍可用，路由器重启后限制失效。这不是安全隔离。'),
+		E('label', { class: 'cm-ack' }, [ack, text('我已核对 MAC，确认不是当前管理设备') ]));
+	const confirm = button(resume ? 'confirm-resume' : 'confirm-pause', resume ? '确认恢复' : '确认暂停', () => run(body, error, async () => {
+		if (!resume && !ack.checked) throw new Error('请勿暂停当前管理设备。');
+		const latest = readPauses(await accessStatus());
+		if (latest.has(c.mac) !== resume) throw new Error('设备暂停状态已变化，请刷新后重试。');
+		check(await setPause(c.mac, resume ? 0 : Number(duration.value)));
+		close();
+		await refresh(resume ? '已解除上网限制' : '已设置限时暂停');
+	}), resume ? 'cm-primary' : 'cm-danger');
+	confirm.disabled = !resume;
+	ack.addEventListener('change', () => { confirm.disabled = !ack.checked; });
+	nodes.push(error, actions(button('close', '取消', close), confirm));
+	const body = dialog(resume ? '恢复上网' : '限时暂停上网', nodes);
+}
+
+function row(c, refresh, pauses) {
+	const identity = [box('cm-name', [icon(c.device_type), E('strong', {}, [text(title(c))])]), box('cm-sub cm-mono', [text(c.mac)])];
+	if (c.device_type) identity.push(E('span', { class: 'cm-type', title: typeOrigin(c) }, [text(c.device_type + (c.type_source === 'manual' ? ' · 手动' : typeOrigin(c) ? ' · 推测' : ''))]));
 	if (c.local_mac) identity.push(E('span', { class: 'cm-local', title: '本地管理的 MAC 地址，可能是随机地址' }, '本地 MAC'));
 	const description = [vendor(c), model(c)].filter(Boolean).join(' · ');
 	if (description) identity.push(sub(description));
 	const addresses = [box('cm-mono', [text(c.ipv4.join('、') || (c.ipv6.length ? '仅 IPv6' : ''))])];
 	if (c.reserved_ip) addresses.push(box('cm-sub cm-fixed', [text('固定 ' + c.reserved_ip)]));
 	const connection = c.connection === 'wifi' ? [c.ssid, c.band] : [c.port, c.network];
+	const paused = pauses && pauses.has(c.mac);
+	const status = [text(states[c.status])];
+	if (paused) status.push(box('cm-paused', [text('已暂停'), sub('约 ' + Math.max(1, Math.ceil(pauses.get(c.mac) / 60)) + ' 分钟')]));
+	const tools = c.pauseOnly ? [] : [button('details', '详情', () => details(c, refresh))];
+	if (writable()) {
+		if (!c.pauseOnly) tools.push(button('reservation', '固定 IP', () => reservation(c, refresh)));
+		if (pauses) tools.push(button(paused ? 'resume' : 'pause', paused ? '恢复上网' : '暂停上网', () => accessDialog(c, paused, refresh), paused ? 'cm-danger' : ''));
+	}
 	return E('div', { class: 'cm-row', 'data-mac': c.mac }, [box('', identity), box('', addresses),
 		box('cm-connection', [text(links[c.connection]), sub(connection.filter(Boolean).join(' · '))]),
-		rateCell(c), box('cm-state cm-' + c.status, [text(states[c.status])]),
-		actions(button('details', '详情', () => details(c, refresh)), ...(writable() ? [button('reservation', '固定 IP', () => reservation(c, refresh))] : []))]);
+		rateCell(c), box('cm-state cm-' + c.status, status), actions(...tools)]);
 }
 
 function select(name, all, choices, change) {
@@ -257,6 +330,41 @@ return view.extend({
 	render: function() {
 		let data = [], reserved = false, loaded = false;
 		let auto = true, sampledAt = null, lastAttempt = 0;
+		let pauses = null, onlyPaused = false, accessRequest = 0;
+		const accessWarning = errorBox();
+		const filterPaused = button('filter-paused', '已暂停', () => {
+			onlyPaused = !onlyPaused;
+			if (onlyPaused) {
+				search.value = state.value = link.value = '';
+				reserved = false;
+			}
+			draw();
+		});
+		filterPaused.disabled = true;
+		// Keep access status independent: a missing or slow service must not delay inventory.
+		async function syncAccess(background) {
+			const id = ++accessRequest;
+			let timer;
+			try {
+				const timeout = new Promise((resolve, reject) => {
+					timer = setTimeout(() => reject(new Error('读取超时。')), 4000);
+				});
+				const result = await Promise.race([accessStatus(), timeout]);
+				if (id !== accessRequest || (background && (!auto || blocked()))) return;
+				pauses = readPauses(result);
+				accessWarning.textContent = '';
+			} catch (e) {
+				if (id !== accessRequest || (background && (!auto || blocked()))) return;
+				pauses = null;
+				onlyPaused = false;
+				accessWarning.textContent = '上网控制状态不可用，请稍后刷新。' + (e.message || '');
+			} finally {
+				clearTimeout(timer);
+			}
+			filterPaused.disabled = !pauses;
+			filterPaused.textContent = pauses ? '已暂停 ' + pauses.size : '已暂停';
+			draw();
+		}
 		const toggle = button('toggle-auto', '暂停自动刷新', () => {
 			auto = !auto;
 			toggle.textContent = auto ? '暂停自动刷新' : '恢复自动刷新';
@@ -275,19 +383,28 @@ return view.extend({
 		const link = select('connection', '全部连接', links, draw);
 		function reset() {
 			search.value = state.value = link.value = '';
-			reserved = false;
+			reserved = onlyPaused = false;
 			draw();
 		}
 		function draw() {
 			const query = search.value.trim().toLowerCase();
-			const filtered = data.filter(c => (!reserved || c.reserved_ip) && (!state.value || c.status === state.value) &&
+			const inventory = data.slice();
+			if (pauses) {
+				const seen = new Set(data.map(c => c.mac));
+				for (const mac of pauses.keys())
+					if (!seen.has(mac)) inventory.push({ mac, status: 'unknown', connection: 'unknown', ipv4: [], ipv6: [], pauseOnly: true });
+			}
+			const total = metrics.querySelector('[data-filter=""] strong');
+			if (total) total.textContent = inventory.length;
+			filterPaused.setAttribute('aria-pressed', String(onlyPaused));
+			const filtered = inventory.filter(c => (!onlyPaused || pauses.has(c.mac)) && (!reserved || c.reserved_ip) && (!state.value || c.status === state.value) &&
 				(!link.value || c.connection === link.value) && [c.mac, c.mac.replace(/:/g, ''), c.hostname, c.alias, vendor(c), model(c), c.device_type, typeOrigin(c), c.local_mac ? '本地 MAC' : '', sourceLabel(c), c.ssid, c.port, c.network, c.reserved_ip, ...c.ipv4, ...c.ipv6].join(' ').toLowerCase().includes(query));
-			count.textContent = '显示 ' + filtered.length + ' / ' + data.length;
+			count.textContent = '显示 ' + filtered.length + ' / ' + inventory.length;
 			for (const el of metrics.children)
-				el.setAttribute('aria-pressed', String(el.dataset.filter === (reserved ? 'reserved' : state.value)));
+				el.setAttribute('aria-pressed', String(!onlyPaused && el.dataset.filter === (reserved ? 'reserved' : state.value)));
 			const rows = [box('cm-row cm-head', ['设备', 'IPv4 地址', '接入方式', '上传 / 下载', '状态', '操作'].map(name => E('span', {}, name)))];
-			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh)));
-			else rows.push(box('cm-empty', !loaded ? '暂无可用数据' : data.length ? '没有符合条件的设备' : '暂未发现设备'));
+			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh, pauses)));
+			else rows.push(box('cm-empty', !loaded ? '暂无可用数据' : inventory.length ? '没有符合条件的设备' : '暂未发现设备'));
 			list.replaceChildren(...rows);
 		}
 		function blocked() {
@@ -299,7 +416,11 @@ return view.extend({
 			data.forEach(c => c.rate = null);
 		}
 		async function refresh(message, background = false) {
-			if (reload.disabled) return;
+			if (reload.disabled) {
+				if (message) syncAccess(false);
+				return;
+			}
+			syncAccess(background);
 			reload.disabled = true;
 			lastAttempt = performance.now();
 			if (!background) notice.textContent = '正在读取设备信息…';
@@ -317,6 +438,7 @@ return view.extend({
 				metrics.replaceChildren(...[['', '全部设备'], ['online', '在线'], ['recent', '近期活跃'], ['reserved', '固定 IP']].map(([filter, label]) => {
 					const n = data.filter(c => filter === 'reserved' ? c.reserved_ip : !filter || c.status === filter).length;
 					return E('button', { type: 'button', class: 'cm-stat', 'data-filter': filter, click: () => {
+						onlyPaused = false;
 						reserved = filter === 'reserved';
 						state.value = reserved ? '' : filter;
 						draw();
@@ -334,7 +456,7 @@ return view.extend({
 		}
 		const root = box('cm', [E('link', { rel: 'stylesheet', href: L.resource('view/client-manager/client.css') }),
 			box('cm-bar', [box('', [E('h2', { class: 'cm-title' }, '设备管理'), notice]), box('cm-bar', [toggle, reload])]), warning, metrics,
-			box('cm-tools', [search, state, link, button('reset', '重置', reset), count]),
+			box('cm-tools', [search, state, link, filterPaused, button('reset', '重置', reset), count]), accessWarning,
 			sub('每 5 秒采样，↑ 上传、↓ 下载。端口合计可能包含其他设备和内网流量，不代表单台设备速率；无线为单终端链路。— 表示样本不足或不可用。'), list]);
 		const timer = setInterval(() => {
 			if (!root.isConnected) { clearInterval(timer); return; }
