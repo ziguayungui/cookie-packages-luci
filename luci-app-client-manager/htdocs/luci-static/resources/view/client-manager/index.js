@@ -6,7 +6,6 @@
 // SPDX-License-Identifier: MIT
 const clients = rpc.declare({ object: 'client.manager', method: 'overview' });
 const profile = rpc.declare({ object: 'client.manager', method: 'save_profile', params: ['mac', 'alias', 'manufacturer', 'model', 'category'] });
-const markKnown = rpc.declare({ object: 'client.manager', method: 'mark_known', params: ['mac'] });
 const accessStatus = rpc.declare({ object: 'client.access', method: 'status', nobatch: true });
 const setPause = rpc.declare({ object: 'client.access', method: 'set_pause', params: ['mac', 'seconds'] });
 const overview = rpc.declare({ object: 'network.manager', method: 'overview' });
@@ -193,15 +192,7 @@ function details(c, refresh) {
 		close();
 		await refresh('设备资料已保存');
 	});
-	const know = () => run(body, error, async () => {
-		check(await markKnown(c.mac));
-		c.is_new = false; c.acknowledged = true;
-		close();
-		await refresh('已标记为已知设备');
-	});
 	const nodes = [sub('详情为打开时的快照，关闭后恢复原采样设置。')];
-	if (c.is_new)
-		nodes.push(box('cm-note', '这是一台新发现的设备。确认已知后，将不再显示新设备提示。'));
 	nodes.push(info(rows));
 	if (writable()) {
 		nodes.push(E('strong', {}, '编辑设备资料'), sub('每项最多 128 字节。清空厂商或型号可恢复自动识别。'));
@@ -210,7 +201,6 @@ function details(c, refresh) {
 	}
 	nodes.push(error, actions(
 		button('close', '关闭', close),
-		...(writable() && c.is_new ? [button('known-details', '标记为已知', know)] : []),
 		...(writable() ? [button('save-profile', '保存资料', save, 'cm-primary')] : [])
 	));
 	const body = dialog('设备详情', nodes);
@@ -347,13 +337,11 @@ function accessDialog(c, resume, refresh) {
 	const body = dialog(resume ? '恢复上网' : '限时暂停上网', nodes);
 }
 
-function row(c, refresh, pauses, onKnown) {
+function row(c, refresh, pauses) {
 	const identity = [box('cm-name', [icon(c.device_type), E('strong', {}, [text(title(c))])]), box('cm-sub cm-mono', [text(c.mac)])];
-	if (c.is_new) identity.push(E('span', { class: 'cm-new-badge', title: '首次发现，尚未确认' }, [text('新设备')]));
 	if (c.archived) identity.push(E('span', { class: 'cm-history-badge', title: '当前未在局域网实时来源中探测到，仍保留记录或配置' }, [text('历史记录')]));
 	if (c.device_type) identity.push(E('span', { class: 'cm-type', title: typeOrigin(c) }, [text(c.device_type + (c.type_source === 'manual' ? ' · 手动' : typeOrigin(c) ? ' · 推测' : ''))]));
 	if (c.local_mac) identity.push(E('span', { class: 'cm-local', title: '本地管理的 MAC 地址，可能是随机地址' }, '本地 MAC'));
-	if (c.is_new && writable() && onKnown) identity.push(button('known', '标记已知', () => onKnown(c), 'cm-link'));
 	const description = [vendor(c), model(c)].filter(Boolean).join(' · ');
 	if (description) identity.push(sub(description));
 	const addresses = [box('cm-mono', [text(c.ipv4.join('、') || (c.ipv6.length ? '仅 IPv6' : ''))])];
@@ -385,7 +373,7 @@ return view.extend({
 	render: function() {
 		let data = [], reserved = false, loaded = false;
 		let auto = true, sampledAt = null, lastAttempt = 0;
-		let pauses = null, onlyPaused = false, accessRequest = 0, view = 'current', onlyNew = false;
+		let pauses = null, onlyPaused = false, accessRequest = 0, view = 'current';
 		let historyInfo = null, expandedRank = false;
 		let pendingRefresh = null;
 		const accessWarning = errorBox();
@@ -393,7 +381,7 @@ return view.extend({
 			onlyPaused = !onlyPaused;
 			if (onlyPaused) {
 				search.value = state.value = link.value = '';
-				reserved = onlyNew = false;
+				reserved = false;
 				view = 'current';
 			}
 			draw();
@@ -431,8 +419,6 @@ return view.extend({
 		});
 		toggle.setAttribute('aria-pressed', 'false');
 		const metrics = box('cm-metrics');
-		const newBanner = box('cm-new-banner');
-		newBanner.hidden = true;
 		const ranking = box('cm-rank');
 		const historyNote = E('div', { class: 'cm-sub' });
 		historyNote.textContent = '正在读取设备历史…';
@@ -443,14 +429,14 @@ return view.extend({
 		const reload = button('refresh', '刷新', () => refresh());
 		const search = E('input', { type: 'search', name: 'search', 'aria-label': '搜索设备', placeholder: '搜索名称、类型、厂商、型号、IP 或 MAC', input: draw });
 		const state = select('status', '全部状态', filterStates, () => {
-			if (onlyNew || reserved || onlyPaused) view = 'current';
-			onlyNew = reserved = onlyPaused = false;
+			if (reserved || onlyPaused) view = 'current';
+			reserved = onlyPaused = false;
 			draw();
 		});
 		const link = select('connection', '全部连接', links, draw);
 		function reset() {
 			search.value = state.value = link.value = '';
-			reserved = onlyPaused = onlyNew = false;
+			reserved = onlyPaused = false;
 			view = 'current';
 			draw();
 		}
@@ -462,26 +448,10 @@ return view.extend({
 				for (const mac of pauses.keys())
 					if (!seen.has(mac)) inventory.push({ mac, status: 'unknown', connection: 'unknown', ipv4: [], ipv6: [], pauseOnly: true });
 			}
-			const newCount = data.filter(c => c.is_new).length;
-			newBanner.hidden = !newCount;
-			if (newCount) newBanner.replaceChildren(
-				E('strong', {}, [text('发现 ' + newCount + ' 台新设备')]),
-				sub('确认前会持续提示；请先核对其 MAC 和接入信息。'),
-				button('view-new', '查看新设备', () => {
-					search.value = link.value = '';
-					onlyPaused = reserved = false;
-					onlyNew = true;
-					view = 'current';
-					state.value = '';
-					draw();
-				}, 'cm-link')
-			);
-			else newBanner.replaceChildren();
 			filterPaused.setAttribute('aria-pressed', String(onlyPaused));
-			const scopeName = onlyNew ? '新设备' : reserved ? '固定地址设备' : onlyPaused ? '已暂停设备' : view === 'history' ? '历史记录' : '当前设备';
+			const scopeName = reserved ? '固定地址设备' : onlyPaused ? '已暂停设备' : view === 'history' ? '历史记录' : '当前设备';
 			search.placeholder = '搜索' + scopeName + '：名称、类型、厂商、型号、IP 或 MAC';
-			const base = onlyNew ? data.filter(c => c.is_new) :
-				reserved ? data.filter(c => c.reserved_ip) :
+			const base = reserved ? data.filter(c => c.reserved_ip) :
 				onlyPaused ? inventory.filter(c => pauses.has(c.mac)) :
 				data.filter(c => view === 'history' ? c.archived === true : c.archived !== true);
 			const matchesStatus = c => !state.value || c.status === state.value;
@@ -492,8 +462,7 @@ return view.extend({
 				const filter = el.dataset.filter;
 				let pressed = false;
 				if (!onlyPaused) {
-					if (onlyNew) pressed = filter === 'new';
-					else if (reserved) pressed = filter === 'reserved';
+					if (reserved) pressed = filter === 'reserved';
 					else if (filter === 'current') pressed = view === 'current' && state.value !== 'online';
 					else if (filter === 'history') pressed = view === 'history';
 					else if (filter === 'online') pressed = view === 'current' && state.value === 'online';
@@ -502,10 +471,10 @@ return view.extend({
 			}
 			drawRanking(ranking, data, expandedRank, () => { expandedRank = !expandedRank; draw(); });
 			const rows = [box('cm-row cm-head', ['设备', 'IPv4 地址', '接入方式', '上传 / 下载', '状态', '操作'].map(name => E('span', {}, name)))];
-			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh, pauses, acknowledge)));
+			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh, pauses)));
 			else rows.push(box('cm-empty', !loaded ? '暂无可用数据' : base.length ? '没有符合条件的设备' :
 				scopeName === '当前设备' ? '当前没有检测到设备' : scopeName === '历史记录' ? '还没有历史记录' :
-				scopeName === '新设备' ? '没有待确认的新设备' : scopeName === '固定地址设备' ? '没有配置固定地址的设备' : '没有已暂停的设备'));
+				scopeName === '固定地址设备' ? '没有配置固定地址的设备' : '没有已暂停的设备'));
 			list.replaceChildren(...rows);
 		}
 		function blocked() {
@@ -515,16 +484,6 @@ return view.extend({
 		function invalidate() {
 			sampledAt = null;
 			data.forEach(c => c.rate = null);
-		}
-		async function acknowledge(c) {
-			try {
-				check(await markKnown(c.mac));
-				c.is_new = false; c.acknowledged = true;
-				draw();
-				await refresh('已标记为已知设备');
-			} catch (e) {
-				warning.textContent = e.message || '标记新设备失败，请稍后重试。';
-			}
 		}
 		async function refresh(message, background = false) {
 			if (reload.disabled) {
@@ -551,27 +510,19 @@ return view.extend({
 					historyNote.textContent = '当前设备是本次实时来源检测到的设备；历史记录是当前未探测到、仍保留信息的设备，不代表已删除。历史最多保留 ' + historyInfo.retention_days + ' 天、' + historyInfo.max_devices + ' 台，只记录出现信息，不保存流量历史。首次启用时，已有设备作为已知基线。';
 				else
 					historyNote.textContent = '设备历史暂不可用，当前仅显示即时设备；已有业务配置不受影响。';
-				metrics.replaceChildren(...[['current', '当前设备'], ['online', '在线'], ['new', '新设备'], ['history', '历史记录'], ['reserved', '固定 IP']].map(([filter, label]) => {
-					const n = data.filter(c => filter === 'reserved' ? c.reserved_ip : filter === 'new' ? c.is_new : filter === 'history' ? c.archived === true : filter === 'online' ? c.status === 'online' : c.archived !== true).length;
+				metrics.replaceChildren(...[['current', '当前设备'], ['online', '在线'], ['history', '历史记录'], ['reserved', '固定 IP']].map(([filter, label]) => {
+					const n = data.filter(c => filter === 'reserved' ? c.reserved_ip : filter === 'history' ? c.archived === true : filter === 'online' ? c.status === 'online' : c.archived !== true).length;
 					return E('button', { type: 'button', class: 'cm-stat', 'data-filter': filter, click: () => {
 						onlyPaused = false;
 						if (filter === 'reserved') {
 							reserved = true;
-							onlyNew = false;
-							view = 'current';
-							state.value = '';
-						} else if (filter === 'new') {
-							onlyNew = true;
-							reserved = false;
 							view = 'current';
 							state.value = '';
 						} else if (filter === 'online') {
-							onlyNew = false;
 							reserved = false;
 							view = 'current';
 							state.value = 'online';
 						} else {
-							onlyNew = false;
 							reserved = false;
 							view = filter === 'history' ? 'history' : 'current';
 							state.value = '';
@@ -596,7 +547,7 @@ return view.extend({
 		}
 		const root = box('cm', [E('link', { rel: 'stylesheet', href: L.resource('view/client-manager/client.css') }),
 			box('cm-bar', [box('', [E('h2', { class: 'cm-title' }, '设备管理'), notice]), box('cm-bar', [toggle, reload])]), warning, metrics,
-			newBanner, ranking, box('cm-tools', [search, state, link, filterPaused, button('reset', '重置', reset), count]), accessWarning,
+			ranking, box('cm-tools', [search, state, link, filterPaused, button('reset', '重置', reset), count]), accessWarning,
 			historyNote,
 			sub('每 5 秒采样，↑ 上传、↓ 下载。端口合计可能包含其他设备和内网流量，不代表单台设备速率；无线为单终端链路。— 表示样本不足或不可用。'), list]);
 		const timer = setInterval(() => {

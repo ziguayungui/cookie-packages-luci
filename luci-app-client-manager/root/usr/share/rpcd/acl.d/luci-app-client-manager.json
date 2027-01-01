@@ -10,7 +10,7 @@
 		},
 		"write": {
 			"ubus": {
-				"client.manager": [ "save_profile", "mark_known" ],
+				"client.manager": [ "save_profile" ],
 				"client.access": [ "set_pause" ],
 				"network.manager": [ "save_reservation", "delete_reservation", "confirm", "rollback" ]
 			}
