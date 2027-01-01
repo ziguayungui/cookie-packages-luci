@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 const clients = rpc.declare({ object: 'client.manager', method: 'overview' });
 const profile = rpc.declare({ object: 'client.manager', method: 'save_profile', params: ['mac', 'alias', 'manufacturer', 'model', 'category'] });
+const markKnown = rpc.declare({ object: 'client.manager', method: 'mark_known', params: ['mac'] });
 const accessStatus = rpc.declare({ object: 'client.access', method: 'status', nobatch: true });
 const setPause = rpc.declare({ object: 'client.access', method: 'set_pause', params: ['mac', 'seconds'] });
 const overview = rpc.declare({ object: 'network.manager', method: 'overview' });
@@ -66,6 +67,7 @@ async function run(body, error, fn) {
 
 const samplePeriod = 5000;
 const sampleLimit = 3 * samplePeriod;
+const filterStates = { online: '在线', recent: '近期活跃', offline: '离线', unknown: '未知', new: '新设备', history: '历史记录' };
 const sourceLabel = c => c.traffic && c.traffic.source === 'port' ? '端口合计' :
 	c.traffic && c.traffic.source === 'station' ? '无线单终端' : '暂无计数';
 const typeOrigin = c => ({ manual: '手动分类', user: '根据手填型号推测', hostname: '根据主机名推测', dhcp: '根据 DHCP 厂商类别推测' })[c.type_source] || '';
@@ -117,7 +119,12 @@ function rates(prev, next) {
 	const rx = BigInt(next.rx_bytes) - BigInt(prev.rx_bytes);
 	const tx = BigInt(next.tx_bytes) - BigInt(prev.tx_bytes);
 	if (rx < 0 || tx < 0) return null;
-	return { up: speed(rx, ms), down: speed(tx, ms) };
+	const total = rx + tx;
+	return { up: speed(rx, ms), down: speed(tx, ms), totalBps: Number(total) * 1000 / ms };
+}
+
+function throughput(totalBps) {
+	return speed(totalBps, 1000);
 }
 
 function rateCell(c) {
@@ -126,6 +133,37 @@ function rateCell(c) {
 		E('span', { class: 'cm-down', title: '下载' }, [text('↓ ' + (c.rate ? c.rate.down : '—'))]),
 		sub(sourceLabel(c))
 	]);
+}
+
+function drawRanking(container, data, expanded, onToggle) {
+	const measured = data.filter(c => c.rate && Number.isFinite(c.rate.totalBps) && !c.pauseOnly)
+		.slice().sort((a, b) => b.rate.totalBps - a.rate.totalBps || title(a).localeCompare(title(b)) || a.mac.localeCompare(b.mac));
+	const head = box('cm-rank-head', [
+		box('', [E('strong', {}, '实时流量排行'), sub('按上传 + 下载总速率排序 · 仅当前采样')]),
+		...(measured.length > 5 ? [button('toggle-rank', expanded ? '收起' : '显示全部 ' + measured.length + ' 台', onToggle, 'cm-small')] : [])
+	]);
+	if (!measured.length) {
+		container.replaceChildren(head, box('cm-rank-empty', [text('当前没有可排行的实时速率（等待采样，或设备离线、缺少计数来源）。')]));
+		return;
+	}
+	const max = measured[0].rate.totalBps;
+	const shown = expanded ? measured : measured.slice(0, 5);
+	container.replaceChildren(head, ...shown.map((c, i) => {
+		const total = c.rate.totalBps;
+		const pct = max > 0 && total > 0 ? Math.max(2, Math.round(total / max * 100)) : 0;
+		return E('div', { class: 'cm-rank-item', 'data-rank-mac': c.mac }, [
+			E('span', { class: 'cm-rank-pos' }, [text(String(i + 1))]),
+			icon(c.device_type),
+			box('cm-rank-info', [
+				box('cm-rank-title', [E('strong', {}, [text(title(c))]), sub(sourceLabel(c))]),
+				box('cm-rank-track', [E('span', { style: 'width:' + pct + '%' })])
+			]),
+			box('cm-rank-values', [
+				E('strong', {}, [text(throughput(total))]),
+				sub('↑ ' + c.rate.up + ' · ↓ ' + c.rate.down)
+			])
+		]);
+	}));
 }
 
 function details(c, refresh) {
@@ -143,7 +181,7 @@ function details(c, refresh) {
 	if (c.connection === 'wifi') rows.push(['无线网络', c.ssid], ['频段', c.band], ['信号', c.signal == null ? '' : c.signal + ' dBm']);
 	rows.push(['上传 / 下载', c.rate ? c.rate.up + ' / ' + c.rate.down : '—'], ['采样来源', sourceLabel(c)]);
 	if (c.traffic) rows.push(['统计范围', c.traffic.source === 'port' ? '整个端口，可能包含其他设备及内网流量，不代表本机精确速率。' : '无线单终端链路，包含内网流量。']);
-	rows.push(['最近出现', date(c.last_seen)], ['租约到期', date(c.expires)], [c.vendor_source === 'oui' ? '网卡登记单位' : '厂商', c.vendor], ['型号', model(c)]);
+	rows.push(['首次发现', date(c.first_seen)], ['最近出现', date(c.last_seen)], ['记录状态', c.archived ? '历史记录（当前未探测到）' : '当前设备'], ['租约到期', date(c.expires)], [c.vendor_source === 'oui' ? '网卡登记单位' : '厂商', c.vendor], ['型号', model(c)]);
 	const error = errorBox();
 	const save = () => run(body, error, async () => {
 		const values = inputs.map(input => input.value.trim());
@@ -155,13 +193,26 @@ function details(c, refresh) {
 		close();
 		await refresh('设备资料已保存');
 	});
-	const nodes = [sub('详情为打开时的快照，关闭后恢复原采样设置。'), info(rows)];
+	const know = () => run(body, error, async () => {
+		check(await markKnown(c.mac));
+		c.is_new = false; c.acknowledged = true;
+		close();
+		await refresh('已标记为已知设备');
+	});
+	const nodes = [sub('详情为打开时的快照，关闭后恢复原采样设置。')];
+	if (c.is_new)
+		nodes.push(box('cm-note', '这是一台新发现的设备。确认已知后，将不再显示新设备提示。'));
+	nodes.push(info(rows));
 	if (writable()) {
 		nodes.push(E('strong', {}, '编辑设备资料'), sub('每项最多 128 字节。清空厂商或型号可恢复自动识别。'));
 		nodes.push(E('label', { class: 'cm-field' }, [text('设备分类'), category]));
 		fields.forEach(([, label], i) => nodes.push(E('label', { class: 'cm-field' }, [text(label), inputs[i]])));
 	}
-	nodes.push(error, actions(button('close', '关闭', close), ...(writable() ? [button('save-profile', '保存资料', save, 'cm-primary')] : [])));
+	nodes.push(error, actions(
+		button('close', '关闭', close),
+		...(writable() && c.is_new ? [button('known-details', '标记为已知', know)] : []),
+		...(writable() ? [button('save-profile', '保存资料', save, 'cm-primary')] : [])
+	));
 	const body = dialog('设备详情', nodes);
 }
 
@@ -296,10 +347,13 @@ function accessDialog(c, resume, refresh) {
 	const body = dialog(resume ? '恢复上网' : '限时暂停上网', nodes);
 }
 
-function row(c, refresh, pauses) {
+function row(c, refresh, pauses, onKnown) {
 	const identity = [box('cm-name', [icon(c.device_type), E('strong', {}, [text(title(c))])]), box('cm-sub cm-mono', [text(c.mac)])];
+	if (c.is_new) identity.push(E('span', { class: 'cm-new-badge', title: '首次发现，尚未确认' }, [text('新设备')]));
+	if (c.archived) identity.push(E('span', { class: 'cm-history-badge', title: '来自持久历史，当前未在局域网数据源中探测到' }, [text('历史记录')]));
 	if (c.device_type) identity.push(E('span', { class: 'cm-type', title: typeOrigin(c) }, [text(c.device_type + (c.type_source === 'manual' ? ' · 手动' : typeOrigin(c) ? ' · 推测' : ''))]));
 	if (c.local_mac) identity.push(E('span', { class: 'cm-local', title: '本地管理的 MAC 地址，可能是随机地址' }, '本地 MAC'));
+	if (c.is_new && writable() && onKnown) identity.push(button('known', '标记已知', () => onKnown(c), 'cm-link'));
 	const description = [vendor(c), model(c)].filter(Boolean).join(' · ');
 	if (description) identity.push(sub(description));
 	const addresses = [box('cm-mono', [text(c.ipv4.join('、') || (c.ipv6.length ? '仅 IPv6' : ''))])];
@@ -311,7 +365,8 @@ function row(c, refresh, pauses) {
 	const tools = c.pauseOnly ? [] : [button('details', '详情', () => details(c, refresh))];
 	if (writable()) {
 		if (!c.pauseOnly) tools.push(button('reservation', '固定 IP', () => reservation(c, refresh)));
-		if (pauses) tools.push(button(paused ? 'resume' : 'pause', paused ? '恢复上网' : '暂停上网', () => accessDialog(c, paused, refresh), paused ? 'cm-danger' : ''));
+		if (pauses && (!c.archived || paused))
+			tools.push(button(paused ? 'resume' : 'pause', paused ? '恢复上网' : '暂停上网', () => accessDialog(c, paused, refresh), paused ? 'cm-danger' : ''));
 	}
 	return E('div', { class: 'cm-row', 'data-mac': c.mac }, [box('', identity), box('', addresses),
 		box('cm-connection', [text(links[c.connection]), sub(connection.filter(Boolean).join(' · '))]),
@@ -331,6 +386,8 @@ return view.extend({
 		let data = [], reserved = false, loaded = false;
 		let auto = true, sampledAt = null, lastAttempt = 0;
 		let pauses = null, onlyPaused = false, accessRequest = 0;
+		let historyInfo = null, expandedRank = false;
+		let pendingRefresh = null;
 		const accessWarning = errorBox();
 		const filterPaused = button('filter-paused', '已暂停', () => {
 			onlyPaused = !onlyPaused;
@@ -373,13 +430,18 @@ return view.extend({
 		});
 		toggle.setAttribute('aria-pressed', 'false');
 		const metrics = box('cm-metrics');
+		const newBanner = box('cm-new-banner');
+		newBanner.hidden = true;
+		const ranking = box('cm-rank');
+		const historyNote = E('div', { class: 'cm-sub' });
+		historyNote.textContent = '正在读取设备历史…';
 		const list = box('cm-list');
 		const notice = E('div', { class: 'cm-sub', role: 'status' });
 		const warning = errorBox();
 		const count = box('cm-sub');
 		const reload = button('refresh', '刷新', () => refresh());
 		const search = E('input', { type: 'search', name: 'search', 'aria-label': '搜索设备', placeholder: '搜索名称、类型、厂商、型号、IP 或 MAC', input: draw });
-		const state = select('status', '全部状态', states, () => { reserved = false; draw(); });
+		const state = select('status', '全部状态', filterStates, () => { reserved = false; draw(); });
 		const link = select('connection', '全部连接', links, draw);
 		function reset() {
 			search.value = state.value = link.value = '';
@@ -394,16 +456,35 @@ return view.extend({
 				for (const mac of pauses.keys())
 					if (!seen.has(mac)) inventory.push({ mac, status: 'unknown', connection: 'unknown', ipv4: [], ipv6: [], pauseOnly: true });
 			}
+			const newCount = data.filter(c => c.is_new).length;
+			newBanner.hidden = !newCount;
+			if (newCount) newBanner.replaceChildren(
+				E('strong', {}, [text('发现 ' + newCount + ' 台新设备')]),
+				sub('确认前会持续提示；请先核对其 MAC 和接入信息。'),
+				button('view-new', '查看新设备', () => {
+					search.value = link.value = '';
+					onlyPaused = reserved = false;
+					state.value = 'new';
+					draw();
+				}, 'cm-link')
+			);
+			else newBanner.replaceChildren();
 			const total = metrics.querySelector('[data-filter=""] strong');
 			if (total) total.textContent = inventory.length;
 			filterPaused.setAttribute('aria-pressed', String(onlyPaused));
-			const filtered = inventory.filter(c => (!onlyPaused || pauses.has(c.mac)) && (!reserved || c.reserved_ip) && (!state.value || c.status === state.value) &&
+			const matchesStatus = c => !state.value ||
+				(state.value === 'new' ? c.is_new : state.value === 'history' ? c.archived : c.status === state.value);
+			const filtered = inventory.filter(c => (!onlyPaused || pauses.has(c.mac)) && (!reserved || c.reserved_ip) && matchesStatus(c) &&
 				(!link.value || c.connection === link.value) && [c.mac, c.mac.replace(/:/g, ''), c.hostname, c.alias, vendor(c), model(c), c.device_type, typeOrigin(c), c.local_mac ? '本地 MAC' : '', sourceLabel(c), c.ssid, c.port, c.network, c.reserved_ip, ...c.ipv4, ...c.ipv6].join(' ').toLowerCase().includes(query));
 			count.textContent = '显示 ' + filtered.length + ' / ' + inventory.length;
-			for (const el of metrics.children)
-				el.setAttribute('aria-pressed', String(!onlyPaused && el.dataset.filter === (reserved ? 'reserved' : state.value)));
+			for (const el of metrics.children) {
+				const filter = el.dataset.filter;
+				const pressed = !onlyPaused && (filter === 'reserved' ? reserved : filter === '' ? !reserved && !state.value : !reserved && state.value === filter);
+				el.setAttribute('aria-pressed', String(pressed));
+			}
+			drawRanking(ranking, data, expandedRank, () => { expandedRank = !expandedRank; draw(); });
 			const rows = [box('cm-row cm-head', ['设备', 'IPv4 地址', '接入方式', '上传 / 下载', '状态', '操作'].map(name => E('span', {}, name)))];
-			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh, pauses)));
+			if (filtered.length) filtered.forEach(c => rows.push(row(c, refresh, pauses, acknowledge)));
 			else rows.push(box('cm-empty', !loaded ? '暂无可用数据' : inventory.length ? '没有符合条件的设备' : '暂未发现设备'));
 			list.replaceChildren(...rows);
 		}
@@ -415,9 +496,19 @@ return view.extend({
 			sampledAt = null;
 			data.forEach(c => c.rate = null);
 		}
+		async function acknowledge(c) {
+			try {
+				check(await markKnown(c.mac));
+				c.is_new = false; c.acknowledged = true;
+				draw();
+				await refresh('已标记为已知设备');
+			} catch (e) {
+				warning.textContent = e.message || '标记新设备失败，请稍后重试。';
+			}
+		}
 		async function refresh(message, background = false) {
 			if (reload.disabled) {
-				if (message) syncAccess(false);
+				if (message) pendingRefresh = { message, background:false };
 				return;
 			}
 			syncAccess(background);
@@ -434,13 +525,23 @@ return view.extend({
 				sampledAt = now - lastAttempt <= sampleLimit ? now : null;
 				data = result.clients.map(c => Object.assign({}, c, { rate: sampledAt === null ? null : rates(prev.get(c.mac), c.traffic) }));
 				loaded = true;
+				historyInfo = result.history || null;
 				warning.textContent = (result.warnings || []).join('；');
-				metrics.replaceChildren(...[['', '全部设备'], ['online', '在线'], ['recent', '近期活跃'], ['reserved', '固定 IP']].map(([filter, label]) => {
-					const n = data.filter(c => filter === 'reserved' ? c.reserved_ip : !filter || c.status === filter).length;
+				if (historyInfo && historyInfo.enabled === true)
+					historyNote.textContent = '设备历史最多保留 ' + historyInfo.retention_days + ' 天、' + historyInfo.max_devices + ' 台，仅记录出现信息，不保存流量历史。首次启用时，已有设备作为已知基线。';
+				else
+					historyNote.textContent = '设备历史暂不可用，当前仅显示即时设备；已有业务配置不受影响。';
+				metrics.replaceChildren(...[['', '全部设备'], ['online', '在线'], ['new', '新设备'], ['history', '历史记录'], ['reserved', '固定 IP']].map(([filter, label]) => {
+					const n = data.filter(c => filter === 'reserved' ? c.reserved_ip : filter === 'new' ? c.is_new : filter === 'history' ? c.archived : !filter || c.status === filter).length;
 					return E('button', { type: 'button', class: 'cm-stat', 'data-filter': filter, click: () => {
 						onlyPaused = false;
-						reserved = filter === 'reserved';
-						state.value = reserved ? '' : filter;
+						if (filter === 'reserved') {
+							reserved = true;
+							state.value = '';
+						} else {
+							reserved = false;
+							state.value = filter;
+						}
 						draw();
 					} }, [text(label), E('strong', {}, [text(n)])]);
 				}));
@@ -452,11 +553,17 @@ return view.extend({
 			} finally {
 				reload.disabled = false;
 				if (!background || (auto && !blocked())) draw();
+				if (pendingRefresh) {
+					const next = pendingRefresh;
+					pendingRefresh = null;
+					refresh(next.message, next.background);
+				}
 			}
 		}
 		const root = box('cm', [E('link', { rel: 'stylesheet', href: L.resource('view/client-manager/client.css') }),
 			box('cm-bar', [box('', [E('h2', { class: 'cm-title' }, '设备管理'), notice]), box('cm-bar', [toggle, reload])]), warning, metrics,
-			box('cm-tools', [search, state, link, filterPaused, button('reset', '重置', reset), count]), accessWarning,
+			newBanner, ranking, box('cm-tools', [search, state, link, filterPaused, button('reset', '重置', reset), count]), accessWarning,
+			historyNote,
 			sub('每 5 秒采样，↑ 上传、↓ 下载。端口合计可能包含其他设备和内网流量，不代表单台设备速率；无线为单终端链路。— 表示样本不足或不可用。'), list]);
 		const timer = setInterval(() => {
 			if (!root.isConnected) { clearInterval(timer); return; }
