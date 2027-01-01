@@ -8,7 +8,7 @@ Reusable LuCI integration packages. `luci-app-wifi-manager` is the Wi-Fi managem
 | --- | --- |
 | `luci-app-wifi-manager` | Network → Wi-Fi Manager: Radio settings and Wi-Fi interface CRUD inside LuCI, with confirmation and rollback |
 | `luci-app-network-manager` | Network → Network Manager: network overview and main LAN/DHCP editing, with a durable confirm/rollback banner |
-| `luci-app-client-manager` | Network → 设备管理: LAN devices, DHCP, adapter vendor, model hints, local labels, fixed IPv4 addresses, persistent appearance history and Wi-Fi station throughput ranking |
+| `luci-app-client-manager` | Network → 设备管理: LAN devices, DHCP, adapter vendor, model hints, local labels, fixed IPv4 addresses, persistent appearance history and device labels |
 
 Wi-Fi Manager dependency: `luci-base` + `wifi-manager` from `cookie-packages`. It does not depend on the discontinued standalone `wifi-manager-ui`.
 
